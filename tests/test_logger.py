@@ -49,6 +49,8 @@ class FakeLogger:
                 if self.path == '/api/op/line_set':
                     fake.op = {'kind': 'line', 'running': False, 'ok': True, 'name': '線を入れる', 'via': 'USB', 'lines': ['入れました'], 'ended': 2.0}
                     return self.send(200, {'ok': True})
+                if self.path == '/api/analysis_open':
+                    return self.send(200, {'ok': True})
                 if self.path == '/api/op/car_here':
                     return self.send(200, {'ok': True, 'lat': 35.03, 'lon': 137.46, 'yaw': 90.0, 'speed_kmh': 0.0, 'hacc_m': 1.2})
                 self.send(404, {'error': 'not found'})
@@ -146,6 +148,26 @@ class PutTest(unittest.TestCase):
         d = json.loads((self.dir / 'tsukude.json').read_text(encoding='utf-8'))
         self.assertEqual(d['line']['start']['width_m'], 20.0)
         self.assertEqual(courses.listing(self.dir)[0]['start']['width_m'], 20.0)
+
+    def test_logger_runs_and_export(self):
+        """ロガーの走行（SP-14-5）：EcoLoggerが書いた一覧を読み、書き出しが無ければEcoLoggerに頼む"""
+        where = Path(self.tmp.name) / 'logger_runs.json'
+        self.store.logger_runs_file = where
+        req = urllib.request.Request(self.url + 'api/logger_runs', headers=API)
+        with urllib.request.urlopen(req) as r:
+            self.assertEqual(json.loads(r.read())['runs'], [])
+        done = Path(self.tmp.name) / 'a.ecorun'
+        done.mkdir()
+        (done / 'session.json').write_text('{}', encoding='utf-8')
+        where.write_text(json.dumps({'runs': [{'id': 'a', 'start': 1, 'ecorun': str(done)}, {'id': 'b', 'start': 2, 'ecorun': str(Path(self.tmp.name) / 'gone')}]}),
+                         encoding='utf-8')
+        with urllib.request.urlopen(req) as r:
+            runs = json.loads(r.read())['runs']
+        self.assertEqual([x['id'] for x in runs], ['b', 'a'])              # 新しい順
+        self.assertIsNone(runs[0]['ecorun'])                               # 消えた書き出しは無いものとして
+        j = self.call('/api/logger/export', {'id': 'b', 'video': False})
+        self.assertTrue(j['ok'], j)
+        self.assertEqual(self.fake.calls[-1], ('/api/analysis_open', {'id': 'b', 'video': False}))
 
     def test_launcher(self):
         home = Path(self.tmp.name) / 'h'

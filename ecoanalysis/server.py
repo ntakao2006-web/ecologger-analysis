@@ -70,6 +70,7 @@ class Store:
         self.courses_dir = None     # ロガーのコースの設定のフォルダー（None なら courses.find_dir で探す。試験が差し替える）
         self.logger_port = logger.PORT   # PCのEcoLoggerアプリ（本体へ入れるときに頼む。SP-14-4。試験が差し替える）
         self.logger_wake = True     # 動いていなければ起こす（試験は起こさない）
+        self.logger_runs_file = Path.home() / '.ecologger' / 'logger_runs.json'   # EcoLoggerで回収した走行の一覧（SP-14-5）
 
     @property
     def cache(self):
@@ -213,6 +214,32 @@ class Store:
         full = courses.read(d, saved['id'])['line']     # 1周の最短なども一緒に送る（EcoLoggerの「この設定の線を本体へ入れる」と同じ）
         logger.call('/api/op/line_set', {'line': full, 'course': saved['id'], 'confirmed': confirmed is True}, self.logger_port)
         return {'saved': saved}
+
+    # ロガーの走行（SP-14-5）：EcoLoggerが回収した走行の一覧（EcoLoggerが書く logger_runs.json）。書き出してあればそのまま開き、
+    # 無ければEcoLoggerに書き出してもらう（EcoLoggerが書き出してから、このアプリへ渡してくる）
+    def logger_runs(self):
+        try:
+            d = json.loads(Path(self.logger_runs_file).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {'runs': [], 'note': 'まだEcoLoggerで回収した走行がありません（EcoLoggerで「回収する」と、ここに並びます）'}
+        runs = [r for r in d.get('runs') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)]
+        for r in runs:      # 書き出したあとに消した・動かしたものは、無いものとして出す
+            for k in ('ecorun', 'ecorun_video'):
+                if r.get(k) and not (Path(r[k]) / 'session.json').is_file():
+                    r[k] = None
+        runs.sort(key=lambda r: r.get('start') or 0, reverse=True)
+        return {'runs': runs[:200], 'note': ''}
+
+    def logger_export(self, run_id, video):
+        """書き出していない走行を、EcoLoggerに書き出してもらう（書き出し終わるとEcoLoggerがこのアプリへ渡してくる）"""
+        if not isinstance(run_id, str) or not run_id:
+            raise logger.LoggerError('走行が分からない')
+        self._logger()
+        logger.call('/api/analysis_open', {'id': run_id, 'video': bool(video)}, self.logger_port)
+        return {}
+
+    def logger_export_state(self):
+        return {'ecorun': logger.export_state(self.logger_port)}
 
     def logger_op(self):
         return logger.op_state(self.logger_port)
@@ -725,6 +752,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': True, 'sessions': self.store.list()})
             if path == '/api/recent':
                 return self._json({'ok': True, 'recent': self.store.recent()})
+            if path == '/api/logger_runs':       # EcoLoggerで回収した走行（SP-14-5）
+                return self._json({'ok': True, **self.store.logger_runs()})
             if path == '/api/last':
                 return self._json({'ok': True, 'last': self.store.last()})
             if path == '/api/courses':           # ロガーのコースの設定の一覧（SP-10-45）
@@ -963,9 +992,14 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json({'ok': False, 'error': f'ロガーのコースの設定を読み書きできません（{e}）'}, 500)
             return self._json({'ok': True, **r, 'rev': self.store.rev})
-        if path in ('/api/logger/put_plan', '/api/logger/put', '/api/logger/op', '/api/logger/car_here'):   # 本体へ入れる（SP-14-4）
+        if path in ('/api/logger/put_plan', '/api/logger/put', '/api/logger/op', '/api/logger/car_here',
+                    '/api/logger/export', '/api/logger/export_state'):   # 本体へ入れる（SP-14-4）・ロガーの走行（SP-14-5）
             try:
-                if path == '/api/logger/put_plan':
+                if path == '/api/logger/export':
+                    r = self.store.logger_export(body.get('id'), body.get('video'))
+                elif path == '/api/logger/export_state':
+                    r = self.store.logger_export_state()
+                elif path == '/api/logger/put_plan':
                     r = self.store.put_plan(body.get('id'), body.get('line'), body.get('sectors'), *_ends(body))
                 elif path == '/api/logger/put':
                     r = self.store.put(body.get('id'), body.get('line'), body.get('sectors'), *_ends(body), confirmed=body.get('confirmed'))

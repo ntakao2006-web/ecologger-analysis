@@ -98,6 +98,15 @@ def call(path, body=None, port=PORT, timeout=60):
         raise LoggerError(f'EcoLoggerアプリが答えません（{e}）。デスクトップの「EcoLogger」が開いているか確かめてください')
 
 
+def export_state(port=PORT):
+    """EcoLoggerの解析用の書き出しの様子（{running, run, line, ok, error, out}。無ければ None）"""
+    try:
+        with urllib.request.urlopen(base(port) + '/api/state', timeout=5) as r:
+            return json.loads(r.read()).get('ecorun')
+    except (OSError, ValueError) as e:
+        raise LoggerError(f'EcoLoggerアプリが答えません（{e}）')
+
+
 def op_state(port=PORT):
     """EcoLoggerのいまの操作（線を入れる途中・結果）とつながり。{'op', 'connected', 'via', 'time'}"""
     try:

@@ -1709,6 +1709,46 @@ async function closeSession(id) {
   render();
 }
 
+// ロガーの走行（SP-14-5）：EcoLoggerで回収した走行。走った日ごとに、時刻・長さ・コース・周回
+let loggerRuns = [];
+async function loadLoggerRuns() {
+  const sel = $('loggerruns');
+  let j;
+  try { j = await api('logger_runs'); } catch (e) { return; }
+  loggerRuns = j.runs || [];
+  sel.textContent = '';
+  sel.append(el('option', { value: '' }, loggerRuns.length ? 'ロガーの走行' : 'ロガーの走行（まだありません）'));
+  const t = (s) => new Date(s * 1000).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  let day = null, group = null;
+  for (const r of loggerRuns.filter((x) => (x.minutes || 0) >= 3)) {
+    if (r.day !== day) { day = r.day; group = el('optgroup', { label: (day || '').replace(/-/g, '/') }); sel.append(group); }
+    const label = `${t(r.start)}〜${t(r.end)}（${Math.round(r.minutes)}分）${r.course_name ? '・' + r.course_name : ''}${r.laps ? `・${r.laps}周` : ''}${r.ecorun ? '' : '・書き出しがまだ'}`;
+    group.append(el('option', { value: r.id }, label));
+  }
+}
+
+async function openLoggerRun(id) {
+  const r = loggerRuns.find((x) => x.id === id);
+  if (!r) return;
+  if (r.ecorun) { openPath(r.ecorun); return; }
+  status('EcoLoggerに、この走行を解析用に書き出してもらっています（数十秒。EcoLoggerが開いていなければ起こします）…');
+  let j;
+  try { j = await api('logger/export', { id, video: false }); } catch (e) { status('裏の処理とつながっていません', 'ng'); return; }
+  if (!j.ok) { status(j.error, 'ng'); return; }
+  const t0 = Date.now();
+  while (Date.now() - t0 < 900000) {     // 書き出し終わると、EcoLoggerがこのアプリへ渡してくる（開くのは渡されたとき）
+    await new Promise((res) => setTimeout(res, 1500));
+    let k = null;
+    try { const s = await api('logger/export_state', {}); k = s.ok ? s.ecorun : null; } catch (e) { k = null; }
+    if (!k) continue;
+    if (k.running) { status(`EcoLoggerが書き出しています…（${Math.round((Date.now() - t0) / 1000)}秒）${k.line ? ' ' + k.line : ''}`); continue; }
+    if (k.run !== id) continue;
+    status(k.ok ? '書き出しました。開いています…' : `書き出せませんでした：${k.error}`, k.ok ? 'ok' : 'ng');
+    loadLoggerRuns();
+    return;
+  }
+}
+
 async function loadRecent() {
   const sel = $('recent');
   try {
@@ -1734,7 +1774,7 @@ async function start() {
     state.sessions = s.sessions || [];
     await loadLast();               // 何も開いていないときの案内を「続きから」に合わせるため、先に読む
     render();
-    loadRecent();
+    loadRecent(); loadLoggerRuns();
   } catch (e) {
     status('裏の処理とつながっていません', 'ng');
   }
@@ -1931,6 +1971,8 @@ $('open').onclick = pickAndOpen;
 $('reportbtn').onclick = () => Report.open();
 $('resume').onclick = resume;
 $('recent').onchange = (e) => { const p = e.target.value; e.target.value = ''; if (p) openPath(p); };
+$('loggerruns').onchange = (e) => { const id = e.target.value; e.target.value = ''; if (id) openLoggerRun(id); };
+setInterval(() => { if (document.activeElement !== $('loggerruns')) loadLoggerRuns(); }, 30000);   // EcoLoggerで回収したら並ぶ
 for (const r of document.querySelectorAll('input[name=mode]')) r.onchange = () => { state.mode = r.value; render(); };
 for (const r of document.querySelectorAll('input[name=lapview]')) {
   r.onchange = () => {
