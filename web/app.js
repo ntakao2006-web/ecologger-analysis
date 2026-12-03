@@ -1264,6 +1264,16 @@ async function deleteCalc() {
 
 // ---------------------------------------------------------------- コースの線の版
 // 線はコースごと。いま見ている基準の周の走行のコースについて、版を選ぶ・直す・残す・消す
+// ロガー（EcoLogger）の PC のコースの設定（SP-10-45）。走行のコースの名前（設定の name）で探す
+const LOGGER_OPT = '\u0000logger';
+async function loadLoggerCourses() {
+  try { const j = await api('courses'); state.logger = j.ok ? j : null; } catch (e) { state.logger = null; }
+}
+function loggerCourse(s) {
+  const list = ((state.logger && state.logger.courses) || []).filter((c) => !c.error);
+  return s && s.course ? list.find((c) => c.name === s.course) || list.find((c) => c.id === s.course) || null : null;
+}
+
 function renderLineControls() {
   const s = state.refSession, sel = $('linesel');
   sel.textContent = '';
@@ -1272,7 +1282,48 @@ function renderLineControls() {
   if (!s) return;
   sel.append(el('option', { value: '' }, '書き出しの線（ロガーと同じ）'));
   for (const n of s.line_names) sel.append(el('option', { value: n }, n));
+  const lc = loggerCourse(s);
+  if (lc) sel.append(el('option', { value: LOGGER_OPT }, `ロガーの設定から読む（${lc.id}.json・${lc.mtime}）`));
   sel.value = s.line_name || '';
+}
+
+// ロガーの設定の線を、線の版「ロガーの設定 月/日 時:分」（ファイルの時刻）として残して使う
+async function importLogger() {
+  const s = state.refSession;
+  await loadLoggerCourses();
+  const lc = loggerCourse(s);
+  if (!s || !lc) { status('このコースのロガーのコースの設定が見つかりません', 'ng'); renderLineControls(); return; }
+  const m = lc.mtime, name = `ロガーの設定 ${m.slice(5, 7)}/${m.slice(8, 10)} ${m.slice(11)}`;
+  try {
+    const j = await api('courses/import', { id: lc.id, course: s.course, name });
+    if (j.rev !== undefined) state.rev = j.rev;
+    if (!j.ok) { status(j.error, 'ng'); renderLineControls(); return; }
+    const byId = new Map(j.sessions.map((x) => [x.id, x]));
+    state.sessions = state.sessions.map((x) => byId.get(x.id) || x);
+    status(`ロガーの設定 ${lc.id}.json の線を、線の版「${name}」として読み、周を切り直しました`, 'ok');
+    render();
+  } catch (e) { status('裏の処理とつながっていません', 'ng'); }
+}
+
+// 直している線を、ロガーのコースの設定へ書き戻す（変わる所を見せて確かめてから）
+async function toLogger() {
+  const d = state.draft;
+  if (!d) return;
+  await loadLoggerCourses();
+  const lc = loggerCourse(state.refSession);
+  if (!lc) { status((state.logger && state.logger.dir) ? 'このコースのロガーのコースの設定がありません（新しいコースはロガーのアプリの「コースと線」で作ります）' : (state.logger ? state.logger.where : '裏の処理とつながっていません'), 'ng'); return; }
+  const body = { id: lc.id, line: d.line, sectors: d.sectors };
+  try {
+    let j = await api('courses/plan', body);
+    if (!j.ok) { status(j.error, 'ng'); return; }
+    if (j.same) { status(j.changes[0], 'ok'); return; }
+    if (!confirm(`ロガーのコースの設定 ${j.id}.json（${j.name}）の線を書き換えます。\n\n${j.changes.join('\n')}\n\n${j.notes.join('\n')}`)) return;
+    j = await api('courses/save', body);
+    if (!j.ok) { status(j.error, 'ng'); return; }
+    await loadLoggerCourses();
+    renderLineControls();
+    status(`ロガーの設定 ${j.id}.json の線を書き換えました（${j.changes.join('・')}）。本体へは、ロガーのアプリの「コースと線」で ${j.id} を選んで「本体へ入れる」で入れます`, 'ok');
+  } catch (e) { status('裏の処理とつながっていません', 'ng'); }
 }
 
 function mapLines() {
@@ -1302,6 +1353,8 @@ function renderDraft() {
   t.value = String(d.selected);
   const cur = d.selected === 0 ? d.line : d.sectors[d.selected - 1];
   $('linewidth').value = cur ? cur.width_m : '';
+  $('linebearing').value = cur ? cur.bearing : '';
+  $('tologger').disabled = !loggerCourse(state.refSession);
   $('delsector').disabled = d.selected === 0;
   CourseMap.redraw();
 }
@@ -1450,6 +1503,7 @@ async function start() {
     $('modenote').hidden = !(j.mode === 'browser' && j.mode_note);
     if (j.notice) message(j.notice.text, j.notice.problems);
     await loadFormulas();
+    await loadLoggerCourses();
     const s = await api('sessions');
     state.sessions = s.sessions || [];
     await loadLast();               // 何も開いていないときの案内を「続きから」に合わせるため、先に読む
@@ -1720,7 +1774,22 @@ $('calcdel').onclick = deleteCalc;
 $('calccancel').onclick = () => $('calcdlg').close();
 $('calcexpr').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveCalc(); } };
 $('vrate').onchange = (e) => VideoPane.setRate(+e.target.value);
-$('linesel').onchange = (e) => { const s = state.refSession; if (s) lineRequest('use', { course: s.course, name: e.target.value || null }); };
+$('linesel').onchange = (e) => {
+  const s = state.refSession;
+  if (!s) return;
+  if (e.target.value === LOGGER_OPT) importLogger(); else lineRequest('use', { course: s.course, name: e.target.value || null });
+};
+$('linebearing').onchange = (e) => {
+  const d = state.draft, b = +e.target.value;
+  if (!d || e.target.value === '' || !(b >= 0 && b < 360)) return;
+  const cur = d.selected === 0 ? d.line : d.sectors[d.selected - 1];
+  if (cur) { cur.bearing = +b.toFixed(1); CourseMap.redraw(); }
+};
+$('flipline').onclick = () => {
+  const d = state.draft, cur = d && (d.selected === 0 ? d.line : d.sectors[d.selected - 1]);
+  if (cur) { cur.bearing = +((cur.bearing + 180) % 360).toFixed(1); renderDraft(); }
+};
+$('tologger').onclick = toLogger;
 $('editline').onclick = () => { if (!state.outedit) startEdit(); };
 $('cancelline').onclick = () => { state.draft = null; renderDraft(); };
 $('linetarget').onchange = (e) => { state.draft.selected = +e.target.value; renderDraft(); };

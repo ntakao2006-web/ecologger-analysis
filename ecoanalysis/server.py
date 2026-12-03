@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import __version__, dynamics, formula, laps, lines, outline, overlay, sections, session, shifts, tiles
+from . import __version__, courses, dynamics, formula, laps, lines, outline, overlay, sections, session, shifts, tiles
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 HOME = Path.home() / '.ecologger-analysis'
@@ -66,6 +66,7 @@ class Store:
         self.formulas = formula.Formulas(self.home / 'channels.json')
         self.tiles = tiles.Tiles(self.home)
         self.outlines = outline.Outlines(self.home, self.tiles)
+        self.courses_dir = None     # ロガーのコースの設定のフォルダー（None なら courses.find_dir で探す。試験が差し替える）
 
     @property
     def cache(self):
@@ -161,6 +162,38 @@ class Store:
             self.lines.delete(course, name)
         else:
             raise lines.LineError('知らない頼み')
+        self._recut_course(course)
+        return self.list()
+
+    # ロガーのコースの設定（SP-10-45）
+    def _courses_dir(self):
+        if self.courses_dir is not None:
+            return Path(self.courses_dir), '試験'
+        return courses.find_dir()
+
+    def courses(self):
+        """ロガーのコースの設定の一覧 {dir, where, courses}"""
+        d, where = self._courses_dir()
+        return {'dir': str(d) if d else None, 'where': where, 'courses': courses.listing(d)}
+
+    def course_plan(self, cid, line, sectors):
+        d, _ = self._courses_dir()
+        p = courses.plan(d, cid, line, sectors)
+        return {k: v for k, v in p.items() if k != 'data'}
+
+    def course_save(self, cid, line, sectors):
+        d, _ = self._courses_dir()
+        return courses.save(d, cid, line, sectors, self.home / 'course-backups')
+
+    def course_import(self, cid, course, name):
+        """ロガーの設定 cid の線を、走行のコース course の線の版 name として残して使う。同じコースの走行を切り直す"""
+        d, _ = self._courses_dir()
+        if not d:
+            raise courses.CourseError('ロガーのコースの設定のフォルダーが見つかりません')
+        c = next((x for x in courses.listing(d) if x['id'] == cid), None)
+        if c is None or 'error' in c:
+            raise courses.CourseError((c or {}).get('error') or f'ロガーのコースの設定 {cid} がありません')
+        self.lines.save(course, name, c['line'], c['sectors'])
         self._recut_course(course)
         return self.list()
 
@@ -597,6 +630,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': True, 'recent': self.store.recent()})
             if path == '/api/last':
                 return self._json({'ok': True, 'last': self.store.last()})
+            if path == '/api/courses':           # ロガーのコースの設定の一覧（SP-10-45）
+                return self._json({'ok': True, **self.store.courses()})
             if path == '/api/formulas':
                 return self._json({'ok': True, 'formulas': self.store.formulas.list(), 'help': formula_help()})
             return self._json({'ok': False, 'error': 'not found'}, 404)
@@ -797,6 +832,19 @@ class Handler(BaseHTTPRequestHandler):
             except lines.LineError as e:
                 return self._json({'ok': False, 'error': str(e)}, 400)
             return self._json({'ok': True, 'sessions': sessions, 'rev': self.store.rev})
+        if path in ('/api/courses/plan', '/api/courses/save', '/api/courses/import'):   # ロガーのコースの設定と線をやり取りする（SP-10-45）
+            try:
+                if path == '/api/courses/import':
+                    r = {'sessions': self.store.course_import(body.get('id'), body.get('course'), body.get('name'))}
+                elif path == '/api/courses/plan':
+                    r = self.store.course_plan(body.get('id'), body.get('line'), body.get('sectors'))
+                else:
+                    r = self.store.course_save(body.get('id'), body.get('line'), body.get('sectors'))
+            except (courses.CourseError, lines.LineError) as e:
+                return self._json({'ok': False, 'error': str(e)}, 400)
+            except OSError as e:
+                return self._json({'ok': False, 'error': f'ロガーのコースの設定を読み書きできません（{e}）'}, 500)
+            return self._json({'ok': True, **r, 'rev': self.store.rev})
         if path == '/api/formulas/check':
             expr = body.get('expr')
             if not isinstance(expr, str):

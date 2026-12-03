@@ -113,11 +113,14 @@
     <div id="lineedit" class="lineedit" hidden>
       <div class="row">直す線 <select id="linetarget"></select>
         幅 <input id="linewidth" type="number" min="5" max="300" step="1"> m
+        向き <input id="linebearing" type="number" min="0" max="359.9" step="0.1" title="線を越える向き（北から時計回りの度）。ロガーはこの向きに越えたときだけ周を数えます"> °
+        <button id="flipline" type="button" title="線を越える向きを逆にします">逆向き</button>
         <button id="addsector" type="button">セクターの線を足す</button>
         <button id="delsector" type="button">この線を消す</button></div>
-      <p class="note">図を押すと、選んだ線をそこへ置きます（向きは基準の周の走る向き）。周は保存したときに切り直します。</p>
+      <p class="note">図を押すと、選んだ線をそこへ置きます（向きは基準の周の走る向き）。周は保存したときに切り直します。「ロガーへ渡す」はロガーのコースの設定の線を書き換え、本体へはロガーのアプリの「コースと線」で入れます。</p>
       <div class="row"><input id="linename" type="text" maxlength="40" placeholder="版の名前（例：公式の計測線）">
         <button id="saveline" type="button">名前をつけて保存</button>
+        <button id="tologger" type="button" title="この線（コントロールラインとセクターの線）を、ロガーの PC のコースの設定へ書き戻します。書き換える前に変わる所を出します。本体の線はまだ変わりません">ロガーへ渡す…</button>
         <button id="cancelline" type="button">やめる</button></div>
     </div>
     <div id="outedit" class="lineedit" hidden>
