@@ -5,7 +5,10 @@
   - 読む：設定の線を、線の版として取り込む（現地で直した線を解析へ持ってくる）
   - 書く：解析で直した線（コントロールライン・セクターの線）を、設定の線へ書き戻す（ロガーのアプリが本体へ入れる）
 だけで、本体へは直接つながない。書くのは線の場所・向き・幅とセクターの線だけで、1周の最短・ピット・車載画面の値・
-スタート／ゴールの線は触らない。ファイルがまだ無いコース（新しいコース）はロガーのアプリで作る。
+スタート／ゴールの線は触らない。
+  - 作る：まだ設定の無いコース（初めて行くサーキット）の設定を、だいたいの場所から作る（SP-10-47）。中身はロガーの
+    アプリ「コースと線」が新しいコースを作るときと同じ形で、1周の最短・ピット・車載画面の値は仮の値。線は作ったあと
+    解析アプリで置き直す。
 
 設定の置き場（上から順に探す）：
     環境変数 ECOLOGGER_COURSES                         コースの設定のフォルダー
@@ -31,8 +34,52 @@ MAX_SECTORS = 20
 _lock = threading.Lock()
 
 
+# 新しいコースの線のほかの値（EcoLogger の course_lines.NEW_COURSE_LINE・DEFAULT_RACING_KMH・setups.COURSE_DASH と同じ）
+NEW_LINE = {'min_lap_s': 20.0, 'max_lap_s': 3600.0, 'total_laps': None, 'time_limit_s': None, 'margin_s': None,
+            'pit_offset_m': None, 'pit_max_kmh': None}
+NEW_WIDTH_M = 30.0
+RACING_KMH = 60
+DASH = ('pit_speed_limit_kmh', 'pit_speed_warn_kmh', 'pit_lane_max_kmh')
+
+
 class CourseError(ValueError):
     pass
+
+
+_DMS = re.compile(r'(\d+(?:\.\d+)?)\s*[°度]\s*(?:(\d+(?:\.\d+)?)\s*[\'′分])?\s*(?:(\d+(?:\.\d+)?)\s*(?:"|″|\'\'|秒))?\s*([NSEW北南東西])',
+                  re.I)
+
+
+def parse_place(text):
+    """貼った場所の文字から (緯度, 経度)。Googleマップの「35.0325, 137.4691」・URL（@緯度,経度 か !3d緯度!4d経度）・
+    35°01'57.1"N 137°28'08.7"E の形を読む。読めなければ CourseError"""
+    s = str(text or '').strip()
+    m = re.search(r'!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)', s) or re.search(r'@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)', s)
+    if m:
+        lat, lon = float(m.group(1)), float(m.group(2))
+    else:
+        s2 = re.sub(r'([北南])緯\s*([^東西]+)', r'\2\1 ', s)          # 北緯35度1分57秒 → 35度1分57秒 北
+        s2 = re.sub(r'([東西])経\s*(.+)', r'\2\1', s2)
+        dms = _DMS.findall(s2)
+        if len(dms) == 2:
+            vals = {}
+            for d, mi, se, h in dms:
+                v = float(d) + float(mi or 0) / 60 + float(se or 0) / 3600
+                h = h.upper()
+                if h in 'SW南西':
+                    v = -v
+                vals['lat' if h in 'NS北南' else 'lon'] = v
+            if len(vals) != 2:
+                raise CourseError('緯度と経度の両方が要ります（北緯・東経）')
+            lat, lon = vals['lat'], vals['lon']
+        else:
+            nums = re.findall(r'-?\d+(?:\.\d+)?', s)
+            if len(nums) != 2:
+                raise CourseError('場所が読めません。Googleマップでコースの上を右クリックして出る「35.0325, 137.4691」のような数を貼ってください')
+            lat, lon = float(nums[0]), float(nums[1])
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
+        raise CourseError('場所（緯度・経度）が範囲の外です')
+    return round(lat, 7), round(lon, 7)
 
 
 def _here():
@@ -146,7 +193,7 @@ def plan(folder, cid, line, sectors):
     if not NAME.match(cid):
         raise CourseError('コースの設定の名前がおかしい')
     if not (Path(folder) / f'{cid}.json').is_file():
-        raise CourseError(f'ロガーのコースの設定 {cid}.json がありません。新しいコースはロガーのアプリの「コースと線」で作ってください')
+        raise CourseError(f'ロガーのコースの設定 {cid}.json がありません。新しいコースは「コースだけ開く」の「新しいコースを作る…」か、ロガーのアプリの「コースと線」で作ってください')
     try:
         new_line = clean_line(line)
         new_secs = [clean_line(s) for s in (sectors or [])]
@@ -179,6 +226,56 @@ def plan(folder, cid, line, sectors):
              '保存しても、本体の線は変わりません。本体へは、ロガーのアプリの「コースと線」で、この設定を選んで「本体へ入れる」で入れます。']
     return {'id': cid, 'name': d.get('name') or cid, 'same': not changes,
             'changes': changes or ['変わる所はありません（ロガーの設定の線は、もう同じです）'], 'notes': notes, 'data': data}
+
+
+def create(folder, cid, name, lat, lon):
+    """まだ無いコースの設定 <cid>.json を、だいたいの場所 (lat, lon) に作る。線の向き・場所は仮で、作ったあと置き直す。
+    {'id', 'name', 'line'} を返す。おかしければ CourseError"""
+    if not folder:
+        raise CourseError('ロガーのコースの設定のフォルダーが見つかりません')
+    cid = str(cid or '').strip()
+    if not NAME.match(cid):
+        raise CourseError('設定の名前は、英小文字・数字・_・- で32文字までにしてください（例：fuji・motegi）')
+    name = str(name or '').strip() or cid
+    if len(name) > 40:
+        raise CourseError('コースの名前は40文字までにしてください')
+    try:
+        line = clean_line({'lat': lat, 'lon': lon, 'bearing': 0.0, 'width_m': NEW_WIDTH_M})
+    except LineError as e:
+        raise CourseError(str(e))
+    with _lock:
+        folder = Path(folder)
+        path = folder / f'{cid}.json'
+        if path.exists():
+            raise CourseError(f'{cid}.json はもうあります。別の設定の名前にするか、「コースだけ開く」でそのコースを開いてください')
+        taken = next((c for c in listing(folder) if c.get('name') == name), None)
+        if taken:
+            raise CourseError(f'「{name}」という名前のコースは、もうあります（{taken["id"]}.json）')
+        stamp = f'{datetime.now():%Y-%m-%d}'
+        data = {'format': 1, 'id': cid, 'name': name,
+                'line': {'enabled': True, **line, 'start': None, 'goal': None, 'sectors': [], **NEW_LINE},
+                'dash': {k: None for k in DASH},
+                'confirm': {'racing_speed_kmh': RACING_KMH},
+                'notes': [f'line（{stamp}）：解析アプリで、だいたいの場所から作った（向き・場所は仮。航空写真で置き直す）。公式の計測の位置かは確かめていない',
+                          f'line.min_lap_s・max_lap_s・pit_offset_m・pit_max_kmh：仮の値（最短{NEW_LINE["min_lap_s"]:g}秒。ピットは見分けない）。走ってから決める',
+                          f'dash：ピットの制限速度はまだ決めていない。confirm.racing_speed_kmh：仮に{RACING_KMH} km/h']}
+        text = json.dumps(data, ensure_ascii=False, indent=1) + '\n'
+        tmp = path.with_suffix('.tmp')
+        with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        try:
+            os.link(tmp, path)          # 同じ名前のファイルが間に作られていたら上書きしない
+        except FileExistsError:
+            raise CourseError(f'{cid}.json はもうあります')
+        except OSError:
+            if path.exists():
+                raise CourseError(f'{cid}.json はもうあります')
+            tmp.replace(path)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+        read(folder, cid)
+        return {'id': cid, 'name': name, 'line': line}
 
 
 def save(folder, cid, line, sectors, backups):

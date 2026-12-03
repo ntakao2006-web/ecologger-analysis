@@ -217,5 +217,81 @@ class CourseOnlyTest(unittest.TestCase):
         self.assertFalse(self.call('/api/outline/center', {'pts': [[1, 2]]})['ok'])
 
 
+class NewCourseTest(unittest.TestCase):
+    """まだ設定の無いコースを、Googleマップの座標から作る（SP-10-47）"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.dir = root / 'courses'
+        self.dir.mkdir()
+        (self.dir / 'sugo.json').write_text(json.dumps(setting('sugo', 'SUGO', {'lat': 38.14, 'lon': 140.77, 'bearing': 97.5, 'width_m': 50.0}),
+                                                       ensure_ascii=False), encoding='utf-8')
+        self.store = server.Store(root / 'home')
+        self.store.courses_dir = self.dir
+        self.srv, self.url = server.start(0, self.store)
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+
+    call = CourseServerTest.call
+
+    def test_parse_place(self):
+        want = (35.0325221, 137.4690887)
+        for text in ['35.0325221, 137.4690887', ' 35.0325221 137.4690887 ',
+                     'https://www.google.com/maps/place/x/@35.03,137.46,17z/data=!3m1!4b1!3d35.0325221!4d137.4690887',
+                     'https://www.google.com/maps/@35.0325221,137.4690887,16z']:
+            self.assertEqual(courses.parse_place(text), want, text)
+        lat, lon = courses.parse_place("35°01'57.1\"N 137°28'08.7\"E")
+        self.assertAlmostEqual(lat, 35.03253, places=4)
+        self.assertAlmostEqual(lon, 137.46908, places=4)
+        lat, lon = courses.parse_place('北緯35度1分57秒 東経137度28分9秒')
+        self.assertAlmostEqual(lat, 35.0325, places=4)
+        self.assertAlmostEqual(lon, 137.4692, places=4)
+        self.assertEqual(courses.parse_place('南緯33度51分 西経70度40分'), (-33.85, round(-(70 + 40 / 60), 7)))
+        for bad in ['', '富士', '35.03', '1, 2, 3', '95, 137', '0, 0']:
+            with self.assertRaises(courses.CourseError, msg=bad):
+                courses.parse_place(bad)
+
+    def test_create_then_line_goes_back(self):
+        j = self.call('/api/courses/create', {'id': 'fuji', 'name': '富士スピードウェイ', 'place': '35.3700, 138.9270'})
+        self.assertTrue(j['ok'], j)
+        self.assertEqual((j['id'], j['name'], j['line']['lat'], j['line']['lon']), ('fuji', '富士スピードウェイ', 35.37, 138.927))
+        raw = (self.dir / 'fuji.json').read_bytes()
+        self.assertNotIn(b'\r\n', raw)
+        d = json.loads(raw)
+        self.assertEqual(d['format'], 1)
+        self.assertEqual(set(d['line']), {'enabled', 'lat', 'lon', 'bearing', 'width_m', 'start', 'goal', 'sectors', 'min_lap_s', 'max_lap_s',
+                                          'total_laps', 'time_limit_s', 'margin_s', 'pit_offset_m', 'pit_max_kmh'})
+        self.assertEqual(set(d['dash']), {'pit_speed_limit_kmh', 'pit_speed_warn_kmh', 'pit_lane_max_kmh'})
+        self.assertEqual(d['confirm'], {'racing_speed_kmh': 60})
+        self.assertIn('解析アプリ', d['notes'][0])
+        listed = self.call('/api/courses')['courses']
+        self.assertEqual([c['id'] for c in listed], ['fuji', 'sugo'])
+        line = {'lat': 35.3711, 'lon': 138.9265, 'bearing': 270.0, 'width_m': 40.0}       # 作ったあと、航空写真で置き直して渡す
+        j = self.call('/api/courses/save', {'id': 'fuji', 'line': line, 'sectors': []})
+        self.assertTrue(j['ok'], j)
+        d = json.loads((self.dir / 'fuji.json').read_text(encoding='utf-8'))
+        self.assertEqual({k: d['line'][k] for k in line}, line)
+        self.assertEqual(d['line']['min_lap_s'], 20.0)
+
+    def test_create_refuses(self):
+        cases = [({'id': 'sugo', 'name': '別の名前', 'place': '35, 138'}, 'もうあります'),
+                 ({'id': 'sugo2', 'name': 'SUGO', 'place': '35, 138'}, 'もうあります'),
+                 ({'id': 'Fuji', 'name': '富士', 'place': '35, 138'}, '英小文字'),
+                 ({'id': 'fuji', 'name': 'x' * 41, 'place': '35, 138'}, '40文字'),
+                 ({'id': 'fuji', 'name': '富士', 'place': '富士'}, '場所が読めません')]
+        for body, why in cases:
+            j = self.call('/api/courses/create', body)
+            self.assertFalse(j['ok'], body)
+            self.assertIn(why, j['error'], body)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ['sugo.json'])
+        self.store.courses_dir = None
+        with self.assertRaises(courses.CourseError):
+            courses.create(None, 'fuji', '富士', 35, 138)
+
+
 if __name__ == '__main__':
     unittest.main()

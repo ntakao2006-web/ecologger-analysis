@@ -1297,8 +1297,44 @@ function renderCoursePick() {
   sel.textContent = '';
   sel.append(el('option', { value: '' }, state.logger && state.logger.dir ? 'コースだけ開く' : 'コースだけ開く（ロガーの設定が見つかりません）'));
   for (const c of list) sel.append(el('option', { value: c.id }, `${c.name}（${c.id}）`));
+  if (state.logger && state.logger.dir) sel.append(el('option', { value: NEW_COURSE }, '新しいコースを作る…'));
   sel.value = state.courseOnly ? state.courseOnly.id : '';
   $('courseclose').hidden = !state.courseOnly;
+}
+
+// 新しいコースを作る（SP-10-47）：まだロガーのコースの設定が無いコース（初めて行くサーキット）の設定を、Googleマップの座標から作る。
+// 中身はロガーのアプリ「コースと線」が新しいコースを作るときと同じで、線は仮の場所・向き。作ったらそのコースを開いて線を置き直す
+const NEW_COURSE = '__new__';
+let newCourseThen = null;
+function openNewCourse(pre = {}, then = null) {
+  if (!(state.logger && state.logger.dir)) { status(state.logger ? state.logger.where : '裏の処理とつながっていません', 'ng'); return; }
+  $('ncname').value = pre.name || ''; $('ncid').value = ''; $('ncplace').value = pre.place || '';
+  $('ncmsg').textContent = ''; $('ncmsg').className = 'calcmsg';
+  newCourseThen = then;
+  $('newcoursedlg').showModal();
+  (pre.name ? $('ncid') : $('ncname')).focus();
+}
+
+async function saveNewCourse() {
+  const body = { name: $('ncname').value.trim(), id: $('ncid').value.trim(), place: $('ncplace').value.trim() };
+  const msg = (t) => { $('ncmsg').textContent = t; $('ncmsg').className = 'calcmsg ng'; };
+  if (!body.name) { msg('コースの名前を入れてください'); $('ncname').focus(); return; }
+  if (!body.id) { msg('設定の名前（英小文字。例：fuji）を入れてください'); $('ncid').focus(); return; }
+  if (!body.place) { msg('だいたいの場所を貼ってください（Googleマップでコースの上を右クリックして出る数）'); $('ncplace').focus(); return; }
+  let j;
+  try { j = await api('courses/create', body); } catch (e) { msg('裏の処理とつながっていません'); return; }
+  if (!j.ok) { msg(j.error); return; }
+  $('newcoursedlg').close();
+  await loadLoggerCourses();
+  renderCoursePick();
+  const then = newCourseThen;
+  newCourseThen = null;
+  if (then) { then(j); return; }
+  await openCourse(j.id);
+  if (state.courseOnly && state.courseOnly.id === j.id) {
+    startEdit();
+    status(`コース「${j.name}」（${j.id}.json）を作りました。航空写真でコントロールラインの所を押して線を置き、向きを走る向きに合わせて「ロガーへ渡す」で保存してください`, 'ok');
+  }
 }
 
 function courseSession(c) {
@@ -1384,7 +1420,12 @@ async function toLogger() {
   if (!d) return;
   await loadLoggerCourses();
   const lc = loggerCourse(state.refSession);
-  if (!lc) { status((state.logger && state.logger.dir) ? 'このコースのロガーのコースの設定がありません（新しいコースはロガーのアプリの「コースと線」で作ります）' : (state.logger ? state.logger.where : '裏の処理とつながっていません'), 'ng'); return; }
+  if (!lc) {
+    if (!(state.logger && state.logger.dir)) { status(state.logger ? state.logger.where : '裏の処理とつながっていません', 'ng'); return; }
+    // 走行のコースの設定がまだ無い：その名前で作ってから渡す
+    openNewCourse({ name: state.refSession.course, place: `${d.line.lat.toFixed(7)}, ${d.line.lon.toFixed(7)}` }, () => toLogger());
+    return;
+  }
   const body = { id: lc.id, line: d.line, sectors: d.sectors };
   try {
     let j = await api('courses/plan', body);
@@ -1400,7 +1441,7 @@ async function toLogger() {
       state.draft = null;
       renderDraft();
       showCourseOnly();
-    }
+    } else if (state.draft) renderDraft();        // 作って渡したあとは、ボタンを「ロガーへ渡す」に戻す
     renderLineControls();
     status(`ロガーの設定 ${j.id}.json の線を書き換えました（${j.changes.join('・')}）。本体へは、ロガーのアプリの「コースと線」で ${j.id} を選んで「本体へ入れる」で入れます`, 'ok');
   } catch (e) { status('裏の処理とつながっていません', 'ng'); }
@@ -1435,7 +1476,9 @@ function renderDraft() {
   $('linewidth').value = cur ? cur.width_m : '';
   $('linebearing').value = cur ? cur.bearing : '';
   $('linename').hidden = $('saveline').hidden = !!d.courseOnly;   // コースだけ：線はロガーの設定へ渡すだけ（線の版は走行を開いてから）
-  $('tologger').disabled = !loggerCourse(state.refSession);
+  const lc = loggerCourse(state.refSession);
+  $('tologger').disabled = !(state.logger && state.logger.dir);       // 設定がまだ無いコースは、作ってから渡す（SP-10-47）
+  $('tologger').textContent = lc || !state.logger ? 'ロガーへ渡す…' : 'ロガーの設定を作って渡す…';
   $('delsector').disabled = d.selected === 0;
   CourseMap.redraw();
 }
@@ -1900,7 +1943,14 @@ $('flipline').onclick = () => {
   if (cur) { cur.bearing = +((cur.bearing + 180) % 360).toFixed(1); renderDraft(); }
 };
 $('tologger').onclick = toLogger;
-$('coursepick').onchange = (e) => { if (e.target.value) openCourse(e.target.value); else if (state.courseOnly) closeCourse(); };
+$('coursepick').onchange = (e) => {
+  const v = e.target.value;
+  if (v === NEW_COURSE) { renderCoursePick(); openNewCourse(); }
+  else if (v) openCourse(v); else if (state.courseOnly) closeCourse();
+};
+$('ncsave').onclick = saveNewCourse;
+$('nccancel').onclick = () => { newCourseThen = null; $('newcoursedlg').close(); };
+['ncname', 'ncid', 'ncplace'].forEach((id) => { $(id).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); saveNewCourse(); } }; });
 $('courseclose').onclick = closeCourse;
 $('editline').onclick = () => { if (!state.outedit) startEdit(); };
 $('cancelline').onclick = () => { state.draft = null; renderDraft(); };

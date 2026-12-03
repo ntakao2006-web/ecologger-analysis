@@ -14,7 +14,7 @@
     <button id="open" type="button" title="走行のフォルダー（.ecorun）を選んで開きます。選ぶ窓は、前回開いた走行のあるフォルダーから始まります">走行を開く…</button>
   </span>
   <select id="recent" aria-label="最近開いた走行"><option value="">最近開いた走行</option></select>
-  <select id="coursepick" aria-label="コースだけ開く" title="走行を開かずに、ロガーのコースの設定のコースを航空写真の上に開きます。初めて走るコースで、走る前にコントロールライン・セクターの線とコース図を用意しておくため。線は「線を直す」→「ロガーへ渡す」でロガーの設定へ、コース図は「コース図を直す」→「保存」で残り、あとでそのコースの走行を開いたときにも出ます"><option value="">コースだけ開く</option></select>
+  <select id="coursepick" aria-label="コースだけ開く" title="走行を開かずに、ロガーのコースの設定のコースを航空写真の上に開きます。初めて走るコースで、走る前にコントロールライン・セクターの線とコース図を用意しておくため。線は「線を直す」→「ロガーへ渡す」でロガーの設定へ、コース図は「コース図を直す」→「保存」で残り、あとでそのコースの走行を開いたときにも出ます。初めて行くコースは、いちばん下の「新しいコースを作る…」で作れます"><option value="">コースだけ開く</option></select>
   <button id="courseclose" type="button" hidden>コースを閉じる</button>
   <div class="seg" role="radiogroup" aria-label="周の切り方">
     <label title="コースの線で、測位から周を切り直したもの"><input type="radio" name="mode" value="app" checked>コースの線で切った周</label>
@@ -186,6 +186,21 @@
     <span class="grow"></span>
     <button id="calccancel" type="button">やめる</button>
     <button id="calcsave" type="button" class="primary">保存</button>
+  </div>
+</dialog>
+<dialog id="newcoursedlg" class="calcdlg" aria-labelledby="nctitle">
+  <h3 id="nctitle">新しいコースを作る</h3>
+  <div class="row">
+    <label>コースの名前 <input id="ncname" type="text" maxlength="40" placeholder="例：富士スピードウェイ" autocomplete="off"></label>
+    <label title="ロガーのコースの設定のファイルの名前（英小文字・数字・_・-）。本体へ入れるときにも使います">設定の名前 <input id="ncid" type="text" maxlength="32" class="unit" placeholder="例：fuji" autocomplete="off" spellcheck="false"></label>
+  </div>
+  <label class="exprlab" title="Googleマップでコースの上を右クリックすると、いちばん上に「35.0325, 137.4691」のような数が出ます。押すと写せるので、ここへ貼ります。GoogleマップのURL、35°01'57&quot;N 137°28'09&quot;E の形でも読めます">だいたいの場所（Googleマップの座標を貼る）
+    <input id="ncplace" type="text" placeholder="例：35.0325, 137.4691" autocomplete="off" spellcheck="false" style="display:block; width:100%; margin-top:2px"></label>
+  <p id="ncmsg" class="calcmsg"></p>
+  <div class="row end">
+    <span class="grow"></span>
+    <button id="nccancel" type="button">やめる</button>
+    <button id="ncsave" type="button" class="primary">作る</button>
   </div>
 </dialog>
 <script src="sync.js"></script>

@@ -185,6 +185,12 @@ class Store:
         d, _ = self._courses_dir()
         return courses.save(d, cid, line, sectors, self.home / 'course-backups')
 
+    def course_create(self, cid, name, place):
+        """まだ無いコースの設定を、貼った場所の文字（Googleマップの座標など）から作る（SP-10-47）"""
+        d, _ = self._courses_dir()
+        lat, lon = courses.parse_place(place)
+        return courses.create(d, cid, name, lat, lon)
+
     def course_import(self, cid, course, name):
         """ロガーの設定 cid の線を、走行のコース course の線の版 name として残して使う。同じコースの走行を切り直す"""
         d, _ = self._courses_dir()
@@ -904,9 +910,11 @@ class Handler(BaseHTTPRequestHandler):
             except lines.LineError as e:
                 return self._json({'ok': False, 'error': str(e)}, 400)
             return self._json({'ok': True, 'sessions': sessions, 'rev': self.store.rev})
-        if path in ('/api/courses/plan', '/api/courses/save', '/api/courses/import'):   # ロガーのコースの設定と線をやり取りする（SP-10-45）
+        if path in ('/api/courses/plan', '/api/courses/save', '/api/courses/import', '/api/courses/create'):   # ロガーのコースの設定と線をやり取りする（SP-10-45・47）
             try:
-                if path == '/api/courses/import':
+                if path == '/api/courses/create':
+                    r = self.store.course_create(body.get('id'), body.get('name'), body.get('place'))
+                elif path == '/api/courses/import':
                     r = {'sessions': self.store.course_import(body.get('id'), body.get('course'), body.get('name'))}
                 elif path == '/api/courses/plan':
                     r = self.store.course_plan(body.get('id'), body.get('line'), body.get('sectors'))
