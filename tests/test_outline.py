@@ -493,11 +493,20 @@ class OutlineTest(unittest.TestCase):
         with self.assertRaises(outline.OutlineError):
             o.pit_lane(la, lo, edges, None, None, None)
 
-    def test_auto_outline_gets_pit_lines(self):
+    def test_auto_outline_is_edges_only(self):
+        """自動のコース図は縁だけ（2026-12-03 ユーザー決定。ピットを通った走行でもピットロードは足さない）"""
         o = outline.Outlines(self.tmp.name, Photos(pit=True), fetch=self.fetch)
         la, lo = circle(R_CAR, -math.pi, math.pi, 800)
         t, a, b = self.pit_data(2)
         out = o.build(la, lo, t, a, b)
+        self.assertEqual(set(out['kinds']), {'edge'})
+        self.assertTrue(out['pit']['off'])
+
+    def test_auto_outline_gets_pit_lines_when_asked(self):
+        o = outline.Outlines(self.tmp.name, Photos(pit=True), fetch=self.fetch)
+        la, lo = circle(R_CAR, -math.pi, math.pi, 800)
+        t, a, b = self.pit_data(2)
+        out = o.build(la, lo, t, a, b, pit=True)
         self.assertEqual(len(out['kinds']), len(out['lines']))
         self.assertIn('pit', out['kinds'])
         self.assertEqual(out['pit']['passes'], 2)
@@ -507,7 +516,7 @@ class OutlineTest(unittest.TestCase):
         outline.check_edit({'lines': out['lines'], 'kinds': out['kinds']})
         # ピットを通っていなければ、コース図は出してピットロードは無い
         t, a, b = self.pit_data(0)
-        out = o.build(la, lo, t, a, b)
+        out = o.build(la, lo, t, a, b, pit=True)
         self.assertNotIn('pit', out['kinds'])
         self.assertEqual(out['pit']['passes'], 0)
         self.assertTrue(out['pit']['error'])

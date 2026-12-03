@@ -18,6 +18,8 @@
 - できた図はコースごとに ~/.ecologger-analysis/outlines/ に残し、2回目からはすぐ出す
 - コースの縁は、ピットを通った回を数えずに作る（USED_Q・FILL_GAP・ZEBRA_MIN）。ピットロードは別に、ピットに入って出た通過の測位から
   作って種類 'pit' の線として足す（pit_lane。SP-10-36）。手で直したコース図には、エディタの「ピットロードを足す」で足す
+- 2026-12-03 ユーザー決定「縁だけにする」（SP-10-48）：自動のコース図はコースの縁とゼブラだけにし、ピットロードは足さない（AUTO_PIT）。
+  ピットロードが要るときは、エディタの「ピットロードを足す」で手で足す。コースの縁はピット入口・出口でも白線のとおりにまっすぐ通す
 """
 import hashlib
 import io
@@ -34,7 +36,8 @@ import numpy as np
 
 from . import __version__, mvt
 
-VERSION = 7                     # 作り方を変えたら上げる（残した図を作り直す）。2：ゼブラ（縁石）を足した。3：真ん中の線から測り直す。4：こぶ取り・ゼブラを帯に。5：縁をゼブラの内側の端へ。6：ピットロードを足す。7：ピットロードのガレージ前の膨らみを取る
+VERSION = 8                     # 作り方を変えたら上げる（残した図を作り直す）。2：ゼブラ（縁石）を足した。3：真ん中の線から測り直す。4：こぶ取り・ゼブラを帯に。5：縁をゼブラの内側の端へ。6：ピットロードを足す。7：ピットロードのガレージ前の膨らみを取る。8：自動ではピットロードを足さない（縁だけ）
+AUTO_PIT = False                # 自動のコース図にピットロードを足すか（2026-12-03 ユーザー決定「縁だけにする」。足すのはエディタのボタンから）
 BV_URL = 'https://cyberjapandata.gsi.go.jp/xyz/experimental_bvmap/{z}/{x}/{y}.pbf'
 BV_Z = 16                       # 道路縁（縮尺 1/2500 の元）が入っている細かさ
 PHOTO_Z = 18
@@ -1340,7 +1343,7 @@ class Outlines:
         return {'lines': lines_, 'center': ll(cx, cy), 'passes': len(pit), 'found': round(float(np.mean(found)), 3),
                 'width_m': [round(float(np.median(w)), 1) for w in width]}
 
-    def build(self, lat, lon, t_all=None, lat_all=None, lon_all=None):
+    def build(self, lat, lon, t_all=None, lat_all=None, lon_all=None, pit=None):
         """lat・lon：案内にする周。t_all・lat_all・lon_all：走行の全部の測位（縁がコースの中を通っていないかを見る）。
         1回目は案内の周の線から縁を測り、そこからコースの真ん中の線を出して、2回目は真ん中から測り直す"""
         self._pcache = {}
@@ -1413,13 +1416,15 @@ class Outlines:
                 kerbs.append({'w': ZEBRA_W_M,
                               'pts': [[round(float(lat0 + b / M_PER_DEG), 7), round(float(lon0 + a / kx), 7)] for a, b in zip(xs, ys)]})
         kinds = ['edge'] * len(lines)
-        try:                                # ピットロード（SP-10-36）。作れなくてもコース図は出す
-            pit = self.pit_lane(lat, lon, lines, t_all, lat_all, lon_all)
-            lines = lines + pit['lines']
-            kinds = kinds + ['pit'] * len(pit['lines'])
-            pit_info = {'passes': pit['passes'], 'found': pit['found'], 'width_m': pit['width_m']}
-        except OutlineError as e:
-            pit_info = {'passes': 0, 'error': str(e)}
+        pit_info = {'passes': 0, 'off': True}
+        if AUTO_PIT if pit is None else pit:
+            try:                            # ピットロード（SP-10-36）。作れなくてもコース図は出す
+                got = self.pit_lane(lat, lon, lines, t_all, lat_all, lon_all)
+                lines = lines + got['lines']
+                kinds = kinds + ['pit'] * len(got['lines'])
+                pit_info = {'passes': got['passes'], 'found': got['found'], 'width_m': got['width_m']}
+            except OutlineError as e:
+                pit_info = {'passes': 0, 'error': str(e)}
         self._pcache = {}
         return {'version': VERSION, 'lines': lines, 'kinds': kinds, 'kerbs': kerbs, 'share': share, 'attribution': ATTRIBUTION,
                 'complete': bool(ok_v and ok_p), 'pit': pit_info,
