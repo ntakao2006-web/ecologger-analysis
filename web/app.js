@@ -968,6 +968,19 @@ async function renderPicked() {
   const empty = !picks.length;
   $('graphEmpty').hidden = !empty;
   $('mapEmpty').hidden = !empty;
+  if (!empty && state.courseOnly) {      // 周を選んだら、コースだけ開いていたのをやめる
+    if (state.outedit) stopOutlineEdit();
+    if (state.draft && state.draft.courseOnly) state.draft = null;
+    state.courseOnly = null; state.overlay = null; renderCoursePick(); renderDraft();
+  }
+  if (empty && state.courseOnly) {
+    Chart.clear(); VideoPane.clear(); GCircle.clear(); $('gEmpty').hidden = false; showVideo(0);
+    state.refSession = null;
+    if (!(state.overlay && state.overlay.courseOnly)) state.overlay = null;
+    $('legend').textContent = ''; renderRefList([]); $('chanlist').textContent = ''; renderSections(); renderShiftControls();
+    showCourseOnly();
+    return;
+  }
   if (empty) {
     Chart.clear(); CourseMap.clear(); VideoPane.clear(); GCircle.clear(); $('gEmpty').hidden = false; state.overlay = null; state.refSession = null; showVideo(0);
     $('legend').textContent = ''; renderRefList([]); $('chanlist').textContent = ''; renderLineControls(); renderSections(); renderShiftControls(); return;
@@ -1106,6 +1119,9 @@ document.addEventListener('keydown', (e) => {
 });
 
 // コース図（道路の縁）：基準の周の走行のコースで頼む。コースごとに裏が残すので、2回目からはすぐ出る
+// コース図の頼みの宛先：走行なら id、コースだけならコースの名前（手で直したコース図はコースの名前で残る）
+function outlineBody(s) { return s.courseOnly ? { course: s.course } : { id: s.id }; }
+
 async function loadOutline() {
   const s = state.refSession;
   if (state.outedit && (!s || s.id !== state.outedit.sid || !$('outline').checked)) {
@@ -1126,7 +1142,7 @@ async function loadOutline() {
   CourseMap.setOutline(null, 'コース図を作っています…（初めてのコースは数秒〜十数秒）');
   renderOutlineControls();
   let j;
-  try { j = await api('outline', { id }); } catch (e) { j = { ok: false, error: '裏の処理とつながっていません' }; }
+  try { j = await api('outline', outlineBody(s)); } catch (e) { j = { ok: false, error: '裏の処理とつながっていません' }; }
   if (state.outlineFor !== id) return;              // そのあいだに基準の走行が変わった
   if (!j.ok) { state.outlineFor = null; CourseMap.setOutline(null, `コース図を作れません（${j.error}）`); return; }
   state.outlineData = j.outline;
@@ -1274,12 +1290,69 @@ function loggerCourse(s) {
   return s && s.course ? list.find((c) => c.name === s.course) || list.find((c) => c.id === s.course) || null : null;
 }
 
+// コースだけ開く（SP-10-46）：走行を開かずに、ロガーのコースの設定のコースを航空写真の上に出し、線とコース図を走る前に用意する。
+// 基準の走行の代わりに、コースだけの「走行のようなもの」（courseOnly: true）を state.refSession に置く
+function renderCoursePick() {
+  const sel = $('coursepick'), list = ((state.logger && state.logger.courses) || []).filter((c) => !c.error);
+  sel.textContent = '';
+  sel.append(el('option', { value: '' }, state.logger && state.logger.dir ? 'コースだけ開く' : 'コースだけ開く（ロガーの設定が見つかりません）'));
+  for (const c of list) sel.append(el('option', { value: c.id }, `${c.name}（${c.id}）`));
+  sel.value = state.courseOnly ? state.courseOnly.id : '';
+  $('courseclose').hidden = !state.courseOnly;
+}
+
+function courseSession(c) {
+  return { id: 'course:' + c.id, courseOnly: true, setting: c.id, course: c.name, line: c.line, sectors: c.sectors,
+           line_name: null, line_names: [], splits: [], split_names: [] };
+}
+
+async function openCourse(id) {
+  if (state.draft || state.secdraft || (state.outedit && OutlineEditor.dirty())) {
+    status('線・区間・コース図を直している途中です（保存するか、やめてから開いてください）', 'ng'); renderCoursePick(); return;
+  }
+  await loadLoggerCourses();
+  const c = ((state.logger && state.logger.courses) || []).find((x) => x.id === id && !x.error);
+  if (!c) { status('そのコースの設定が読めません', 'ng'); renderCoursePick(); return; }
+  if (state.outedit) stopOutlineEdit();
+  state.courseOnly = { id: c.id, name: c.name, line: c.line, sectors: c.sectors };
+  state.picked.clear();                  // 走行の周の線は描かない（周の選びは外すだけ）
+  $('photo').checked = true; $('outline').checked = true;
+  render();
+  status(`コース「${c.name}」を開きました。線は「線を直す」→「ロガーへ渡す」、コース図は「コース図を直す」の「真ん中から作る」・「なぞる」・「点で直す」で用意できます`, 'ok');
+}
+
+function closeCourse() {
+  if ((state.outedit && OutlineEditor.dirty()) && !confirm('直したコース図を保存せずに閉じますか？')) return;
+  if (state.outedit) stopOutlineEdit();
+  if (state.draft && state.draft.courseOnly) state.draft = null;
+  state.courseOnly = null;
+  render();
+}
+
+function showCourseOnly() {
+  const c = state.courseOnly;
+  $('mapEmpty').hidden = true;
+  state.refSession = courseSession(c);
+  if (!(state.overlay && state.overlay.courseOnly === c.id)) {
+    state.overlay = { origin: [c.line.lat, c.line.lon], laps: [], distance: false, courseOnly: c.id };
+    CourseMap.show(state.overlay, false);
+  } else CourseMap.redraw();
+  renderLineControls();
+  renderCoursePick();
+  loadOutline();
+}
+
 function renderLineControls() {
   const s = state.refSession, sel = $('linesel');
   sel.textContent = '';
   sel.disabled = $('editline').disabled = !s || !s.course || !state.overlay || !state.overlay.origin || !!state.outedit;
   $('delline').hidden = !s || !s.line_name || !!state.draft;
   if (!s) return;
+  if (s.courseOnly) {                    // コースだけ：線はロガーの設定の線だけ
+    sel.append(el('option', { value: '' }, `ロガーの設定の線（${s.setting}.json）`));
+    sel.disabled = true;
+    return;
+  }
   sel.append(el('option', { value: '' }, '書き出しの線（ロガーと同じ）'));
   for (const n of s.line_names) sel.append(el('option', { value: n }, n));
   const lc = loggerCourse(s);
@@ -1321,6 +1394,13 @@ async function toLogger() {
     j = await api('courses/save', body);
     if (!j.ok) { status(j.error, 'ng'); return; }
     await loadLoggerCourses();
+    if (d.courseOnly && state.courseOnly) {        // コースだけ：書き戻した線をそのまま出す
+      const c = state.logger.courses.find((x) => x.id === j.id && !x.error);
+      if (c) Object.assign(state.courseOnly, { line: c.line, sectors: c.sectors });
+      state.draft = null;
+      renderDraft();
+      showCourseOnly();
+    }
     renderLineControls();
     status(`ロガーの設定 ${j.id}.json の線を書き換えました（${j.changes.join('・')}）。本体へは、ロガーのアプリの「コースと線」で ${j.id} を選んで「本体へ入れる」で入れます`, 'ok');
   } catch (e) { status('裏の処理とつながっていません', 'ng'); }
@@ -1354,6 +1434,7 @@ function renderDraft() {
   const cur = d.selected === 0 ? d.line : d.sectors[d.selected - 1];
   $('linewidth').value = cur ? cur.width_m : '';
   $('linebearing').value = cur ? cur.bearing : '';
+  $('linename').hidden = $('saveline').hidden = !!d.courseOnly;   // コースだけ：線はロガーの設定へ渡すだけ（線の版は走行を開いてから）
   $('tologger').disabled = !loggerCourse(state.refSession);
   $('delsector').disabled = d.selected === 0;
   CourseMap.redraw();
@@ -1365,7 +1446,7 @@ function startEdit() {
   if (state.secdraft) { status('区間を直している間は、線を直せません（区間の「保存」か「やめる」を先に）', 'ng'); return; }
   const copy = (x) => (x ? { ...x } : null);
   state.draft = { course: s.course, line: copy(s.line) || { lat: 0, lon: 0, bearing: 0, width_m: 30 },
-                  sectors: (s.sectors || []).map(copy), selected: 0 };
+                  sectors: (s.sectors || []).map(copy), selected: 0, courseOnly: !!s.courseOnly };
   $('linename').value = s.line_name || '';
   renderDraft();
 }
@@ -1374,7 +1455,9 @@ function placeLine(p) {
   const d = state.draft;
   if (!d) return;
   const width = d.selected === 0 ? d.line.width_m : (d.sectors[d.selected - 1] || {}).width_m || 30;
-  const line = { lat: +p.lat.toFixed(8), lon: +p.lon.toFixed(8), bearing: +p.bearing.toFixed(1), width_m: width };
+  const prev = d.selected === 0 ? d.line : d.sectors[d.selected - 1];
+  const bearing = p.bearing === null || p.bearing === undefined ? (prev ? prev.bearing : 0) : p.bearing;   // 走行が無ければ向きはそのまま
+  const line = { lat: +p.lat.toFixed(8), lon: +p.lon.toFixed(8), bearing: +bearing.toFixed(1), width_m: width };
   if (d.selected === 0) d.line = line; else d.sectors[d.selected - 1] = line;
   renderDraft();
 }
@@ -1504,6 +1587,7 @@ async function start() {
     if (j.notice) message(j.notice.text, j.notice.problems);
     await loadFormulas();
     await loadLoggerCourses();
+    renderCoursePick();
     const s = await api('sessions');
     state.sessions = s.sessions || [];
     await loadLast();               // 何も開いていないときの案内を「続きから」に合わせるため、先に読む
@@ -1518,6 +1602,11 @@ async function start() {
 // 3秒ごとに裏へ知らせる。ほかのアプリ（EcoLoggerアプリなど）から走行が渡されて rev が変わったら、一覧を読み直す。
 // ブラウザで開いているときは、この知らせが途絶えると裏が終わる（タブを閉じたら終わる）
 async function watch() {
+  if (document.activeElement !== $('coursepick')) {     // ロガーのアプリで足した・直したコースを、選ぶ欄に出す（開いている欄は描き直さない）
+    const was = JSON.stringify(((state.logger && state.logger.courses) || []).map((c) => [c.id, c.name]));
+    await loadLoggerCourses();
+    if (JSON.stringify(((state.logger && state.logger.courses) || []).map((c) => [c.id, c.name])) !== was) renderCoursePick();
+  }
   let j;
   try { j = await api('health'); } catch (e) { status('裏の処理とつながっていません（アプリを閉じたか、終わった）', 'ng'); return; }
   if (j.notice && j.notice.id !== state.notice) { state.notice = j.notice.id; message(j.notice.text, j.notice.problems); }
@@ -1551,6 +1640,7 @@ function renderOutlineControls() {
   $('oeredo').disabled = !OutlineEditor.canRedo();
   $('oesave').disabled = !OutlineEditor.dirty();
   $('oereset').hidden = !(o && o.edited);
+  $('oepit').disabled = !!(state.refSession && state.refSession.courseOnly);   // ピットロードは走行の測位から作る
 }
 
 function startOutlineEdit() {
@@ -1572,12 +1662,31 @@ function startOutlineEdit() {
       return { pts: j.pts.map((q) => CourseMap.toXY(q[0], q[1])), found: j.found, shift_m: j.shift_m };
     },
     onTrace: (msg, ok) => { status(msg, ok ? 'ok' : 'ng'); CourseMap.redraw(); },
+    onCenter: outlineFromCenter,
   });
   state.outedit = { sid: s.id, origin: state.overlay.origin.slice() };
   CourseMap.setEditor(OutlineEditor);
   renderOutlineControls();
   renderLineControls();
-  status(o.edited ? '前に直したコース図を開きました' : '自動で作ったコース図を開きました。直したら「保存」（Ctrl+S）を押してください', 'ok');
+  status(o.edited ? '前に直したコース図を開きました'
+    : o.course_only ? 'このコースのコース図はまだありません。「真ん中から作る」（C）でコースの真ん中を1周押すか、「なぞる」「点で直す」で縁を描いて、「保存」（Ctrl+S）を押してください'
+    : '自動で作ったコース図を開きました。直したら「保存」（Ctrl+S）を押してください', 'ok');
+}
+
+// 真ん中から作る（SP-10-46）：押した点（m）を裏へ送り、作った縁・ゼブラで、直しているコースの縁・ゼブラを入れ替える
+async function outlineFromCenter(pts) {
+  status('押した点から、縁とゼブラを作っています（初めての所は航空写真・地図を読むので十数秒）…', 'ok');
+  let j;
+  try { j = await api('outline/center', { pts: pts.map((q) => CourseMap.toLatLon(q[0], q[1])) }); } catch (e) { j = { ok: false, error: '裏の処理とつながっていません' }; }
+  if (!state.outedit) return;
+  if (!j.ok) { status(`縁を作れません（${j.error}）`, 'ng'); return; }
+  const n = OutlineEditor.replaceEdges(j.outline, CourseMap.toXY);
+  if (!n) { status('縁が見つかりませんでした（航空写真の上で、コースの真ん中を押し直してください）', 'ng'); return; }
+  const w = j.outline.width_m;
+  status(`縁を${n}本・ゼブラを${(j.outline.kerbs || []).length}本作りました（押した1周 ${j.outline.length_m} m${w ? `、コースの幅はおよそ ${w[1]} m` : ''}` +
+    `${j.outline.complete ? '' : '。読めなかった写真・地図があります'}）。ずれている所は「点で直す」「なぞる」で直し、「保存」してください`, 'ok');
+  renderOutlineControls();
+  CourseMap.redraw();
 }
 
 function stopOutlineEdit() {
@@ -1612,7 +1721,7 @@ $('oecancel').onclick = () => {
 $('oesave').onclick = async () => {
   const s = state.refSession;
   if (!s || !state.outedit) return;
-  if (await outlineRequest('save', { id: s.id, outline: OutlineEditor.dump(CourseMap.toLatLon) })) status('直したコース図を保存しました（このコースでは次からこちらが出ます）', 'ok');
+  if (await outlineRequest('save', { ...outlineBody(s), outline: OutlineEditor.dump(CourseMap.toLatLon) })) status('直したコース図を保存しました（このコースでは次からこちらが出ます）', 'ok');
 };
 // ピットロードを足す（SP-10-36）：直している途中のコースの縁を裏へ送り、その外を通ったピットの通過から作った線を足す
 $('oepit').onclick = async () => {
@@ -1638,7 +1747,7 @@ $('oepit').onclick = async () => {
 $('oereset').onclick = async () => {
   const s = state.refSession;
   if (!s || !confirm('手で直したコース図を消して、自動で作ったものに戻しますか？（消した分は戻せません）')) return;
-  if (await outlineRequest('reset', { id: s.id })) status('自動で作ったコース図に戻しました', 'ok');
+  if (await outlineRequest('reset', outlineBody(s))) status(s.courseOnly ? '手で直したコース図を消しました' : '自動で作ったコース図に戻しました', 'ok');
 };
 // ショートカット。Ctrl+S：保存（コース図・線の版・計算チャンネル。画面そのものを保存する窓は出さない）。
 // コース図を直しているとき：Ctrl+Z 戻す、Ctrl+Y・Ctrl+Shift+Z やり直す、1〜8 道具（右ボタンのジェスチャーと同じ順）、9 なぞる、P 点で直す（Enter で吸い付かせる・Backspace で最後の点を消す）、0 線の種類、Esc 押しかけを取り消す。
@@ -1666,6 +1775,7 @@ document.addEventListener('keydown', (e) => {
   else if (!ctrl && !e.altKey && e.key === '9') { e.preventDefault(); setOutlineTool('trace'); }   // なぞる（ジェスチャーの8つの向きには入れていない）
   else if (!ctrl && !e.altKey && e.key === '0') { e.preventDefault(); setOutlineTool('kind'); }    // 線の種類
   else if (!ctrl && !e.altKey && key === 'p') { e.preventDefault(); setOutlineTool('points'); }   // 点で直す
+  else if (!ctrl && !e.altKey && key === 'c') { e.preventDefault(); setOutlineTool('center'); }   // 真ん中から作る
   else if (e.key === 'Enter' && OutlineEditor.finishPoints()) { e.preventDefault(); CourseMap.redraw(); }
   else if (e.key === 'Backspace' && OutlineEditor.dropPoint()) { e.preventDefault(); CourseMap.redraw(); }
   else if (e.key === 'Escape' && OutlineEditor.cancelPending()) CourseMap.redraw();
@@ -1790,6 +1900,8 @@ $('flipline').onclick = () => {
   if (cur) { cur.bearing = +((cur.bearing + 180) % 360).toFixed(1); renderDraft(); }
 };
 $('tologger').onclick = toLogger;
+$('coursepick').onchange = (e) => { if (e.target.value) openCourse(e.target.value); else if (state.courseOnly) closeCourse(); };
+$('courseclose').onclick = closeCourse;
 $('editline').onclick = () => { if (!state.outedit) startEdit(); };
 $('cancelline').onclick = () => { state.draft = null; renderDraft(); };
 $('linetarget').onchange = (e) => { state.draft.selected = +e.target.value; renderDraft(); };
@@ -1809,6 +1921,7 @@ $('addsector').onclick = () => {
 $('delsector').onclick = () => { const d = state.draft; if (d.selected > 0) { d.sectors.splice(d.selected - 1, 1); d.selected = 0; renderDraft(); } };
 $('saveline').onclick = async () => {
   const d = state.draft, name = $('linename').value.trim();
+  if (d && d.courseOnly) { toLogger(); return; }                // Ctrl+S もロガーへ渡す
   if (!name) { status('版の名前を入れてください', 'ng'); return; }
   if (await lineRequest('save', { course: d.course, name, line: d.line, sectors: d.sectors })) { state.draft = null; renderDraft(); }
 };

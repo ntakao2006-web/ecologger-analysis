@@ -14,7 +14,7 @@ const CourseMap = (() => {
   let photoNote = null, pending = false, hover = null, paintNow = null;
   let highlights = [];                       // 伸びしろの大きい区間 [{a, b（基準の周の距離 m）, label}]（SP-10-41）
   let ruler = null;                          // 物差し {a: [x, y], b: [x, y]}（Shift を押しながら引いているあいだだけ）
-  let outline = null, outlineNote = null;   // コース図 {lines: [[[lat, lon], …]]} と、作っている・作れないときの知らせ
+  let outline = null, outlineNote = null, outlineFit = false;   // コース図 {lines: [[[lat, lon], …]]} と、作っている・作れないときの知らせ
   let outlineXY = null, outlineKey = null;  // コース図を m に直したもの（描くたびに直さない）
   let editor = null;                         // コース図のエディタ（OutlineEditor。直していないときは null）
   // 車を追う：オンのあいだは、描くたびに基準の周の車（カーソルの位置）を図の真ん中へ。倍率は変えない。
@@ -103,7 +103,14 @@ const CourseMap = (() => {
         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
       }
     }
-    if (!isFinite(x0)) { x0 = -100; x1 = 100; y0 = -100; y1 = 100; }
+    if (!isFinite(x0) && outline && outline.lines && data.origin) {   // 走行の無いコース（コースだけ開く）：コース図に合わせる
+      for (const ln of outline.lines) for (const q of ln) {
+        const [x, y] = toXY(q[0], q[1]);
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      if (isFinite(x0)) { x0 = Math.min(x0, 0); x1 = Math.max(x1, 0); y0 = Math.min(y0, 0); y1 = Math.max(y1, 0); }   // 原点＝コントロールライン
+    }
+    if (!isFinite(x0)) { const r = data.laps.length ? 100 : 150; x0 = -r; x1 = r; y0 = -r; y1 = r; }   // 走行の無いコースは広めに
     view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, span: Math.max(x1 - x0, y1 - y0, 50) * 1.08 };
   }
 
@@ -1006,7 +1013,7 @@ const CourseMap = (() => {
       const near = nearest(x, y);
       if (opts.editing()) {
         const [lat, lon] = toLatLon(x, y);
-        opts.onPlace({ lat, lon, bearing: near ? near.bearing : 0 });
+        opts.onPlace({ lat, lon, bearing: near ? near.bearing : null });   // 走行が無ければ向きはそのまま
       } else if (near && near.dist < view.span / 10) {
         opts.onPick(opts.x() === 'dist' ? near.s : near.t);
       }
@@ -1089,7 +1096,7 @@ const CourseMap = (() => {
     //              curinfo カーソルの所に周ごとの速さ・横のずれ・タイムの差を出すか},
     //     lapTime(lap, x) 周 lap の車を置く時刻（周の頭からの秒。無ければ横軸の値でそのまま置く）
     init(canvas, o) { cv = canvas; opts = o; bind(); },
-    show(d, keepView) { const same = data && d && data.origin && d.origin && data.origin[0] === d.origin[0] && data.origin[1] === d.origin[1]; data = d; hover = null; if (!(keepView && same && view)) { fit(); followZoom = follow; } draw(); },
+    show(d, keepView) { const same = data && d && data.origin && d.origin && data.origin[0] === d.origin[0] && data.origin[1] === d.origin[1]; data = d; hover = null; if (!(keepView && same && view)) { fit(); followZoom = follow; outlineFit = false; } draw(); },
     // いま塗っている段の範囲（自動のときの数を入れ欄の見本に出すため）
     paintRange() { return paintNow && paintNow.rng; },
     setCursor(x) { cursor = x; draw(); },
@@ -1097,7 +1104,12 @@ const CourseMap = (() => {
     setFollow(on) { setFollow(on, false); draw(); },
     following: () => follow,
     // コース図（null で消す）と、図の上に出す知らせ（作っている・作れない）
-    setOutline(o, note) { outline = o || null; outlineNote = note || null; outlineXY = null; draw(); },
+    setOutline(o, note) {
+      outline = o || null; outlineNote = note || null; outlineXY = null;
+      // 走行の無いコースは、初めてコース図が来たときにそれへ合わせる（描き直すたびには合わせない）
+      if (data && data.origin && !outlineFit && outline && outline.lines && outline.lines.length && !data.laps.some((l) => l.track)) { fit(); outlineFit = true; }
+      draw();
+    },
     // コース図のエディタ（OutlineEditor か null）。直す中身の座標を出し入れするための変換も渡す
     setEditor(ed) { editor = ed || null; if (cv) cv.style.cursor = ''; draw(); },
     toXY: (lat, lon) => toXY(lat, lon),

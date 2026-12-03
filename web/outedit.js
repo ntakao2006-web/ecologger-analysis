@@ -34,6 +34,7 @@ const OutlineEditor = (() => {
     zebraDel: '消したいゼブラを押します',
     board: '押した所に看板（字は下の欄）を置きます。看板を押すと消します',
     points: '正しい縁の上を順に数か所押し、最後の点をもう一度押す（ダブルクリック）か Enter で、点のあいだを近くの縁（航空写真で路面が切れる所・白線、地図の道路縁）へ吸い付かせ直します。カーブは点を多めに。始めと終わりが同じ縁の近くなら、そのあいだを置き換え（ゼブラも載り直す）、そうでなければ新しい縁として足します。Backspace で最後の点を消し、Esc でやめます',
+    center: 'コースの真ん中を、走る向きに1周、順に点で押していきます（カーブは多めに。寄って押すほど正確に作れます）。最後の点をもう一度押す（ダブルクリック）か Enter で、押した点を案内にして、航空写真・地図から縁とゼブラを自動で作り、いまのコースの縁とゼブラを入れ替えます（ひとつ戻すで戻せます。ピットロード・その他の舗装・看板は残します）。走る前のコースの準備用。Backspace で最後の点を消し、Esc でやめます',
     kind: '線を押すと、その線の種類を「種類」の欄で選んだもの（コースの縁・ピットロード・その他の舗装）にします。サーキットの舗装の全部（使っていないシケイン・ショートコース・エスケープゾーンも）を1枚に描き、走ったレイアウトはコントロールラインの版で分けます。なぞるで足す線も、この欄の種類になります（ピットロードは破線、その他の舗装は点線で描きます）',
     trace: 'コースの縁をマウスでざっとなぞると、近くの縁（航空写真で路面が切れる所・色が変わる所・白線、地図の道路縁）へ吸い付いた線にします。探す幅は画面の倍率で決まり（寄るほど細かく）、縁が見つからない所はなぞったまま。なぞり始めと終わりが同じ縁の近くなら、そのあいだを置き換え（ゼブラも載り直す）、そうでなければ新しい縁として足します',
   };
@@ -108,8 +109,7 @@ const OutlineEditor = (() => {
     return { pts: inner, ws: pts.map(() => w), side };
   }
 
-  function load(outline, toXY, o) {
-    ui = o;
+  function parse(outline, toXY) {
     const xy = (pts) => pts.map((q) => toXY(q[0], q[1]));
     const kinds = Array.isArray(outline.kinds) ? outline.kinds : [];
     const lines = (outline.lines || []).map((ln, i) => {
@@ -120,6 +120,12 @@ const OutlineEditor = (() => {
     });
     const kerbs = (outline.kerbs || []).map((z) => kerbFrom(z, xy, lines)).filter(Boolean);
     const boards = (outline.boards || []).map((b) => { const [x, y] = toXY(b.lat, b.lon); return { x, y, text: b.text }; });
+    return { lines, kerbs, boards };
+  }
+
+  function load(outline, toXY, o) {
+    ui = o;
+    const { lines, kerbs, boards } = parse(outline, toXY);
     st = { lines, kerbs, boards, undo: [], redo: [], tool: 'move', pend: null, grab: null, hover: null, dirty: false, trace: null, busy: [], picks: null };
   }
 
@@ -578,11 +584,15 @@ const OutlineEditor = (() => {
   function pointsTell() {
     if (!ui.onTrace || !st.picks) return;
     const n = st.picks.pts.length;
+    if (st.tool === 'center') {
+      ui.onTrace(n < 3 ? 'コースの真ん中を、走る向きに順に押します' : `点 ${n} つ。1周押したら、最後の点をもう一度押す（ダブルクリック）・Enter で縁とゼブラを作ります（Backspace で最後の点を消す、Esc でやめる）`, true);
+      return;
+    }
     ui.onTrace(n < 2 ? '次の点を押します（正しい縁の上を順に）' : `点 ${n} つ。続けて押すか、最後の点をもう一度押す（ダブルクリック）・Enter で吸い付かせます（Backspace で最後の点を消す、Esc でやめる）`, true);
   }
   function pointsClick(x, y, geo) {
     const p = st.picks, near = p && p.pts.length && dist(p.pts[p.pts.length - 1], [x, y]) * geo.k <= POINTS_DONE_PX;
-    if (near && p.pts.length >= 2) { finishPoints(); return; }
+    if (near && p.pts.length >= (st.tool === 'center' ? 3 : 2)) { finishPoints(); return; }
     if (near) return;                          // 1点目の押し直し（ダブルクリック）は数えない
     if (!p) st.picks = { pts: [[x, y]], geo };
     else { p.pts.push([x, y]); p.geo = geo; }
@@ -593,6 +603,11 @@ const OutlineEditor = (() => {
     const p = st && st.picks;
     if (!p) return false;
     st.picks = null;
+    if (st.tool === 'center') {                 // 真ん中から作る：点（m）をそのまま渡す。作った図は replaceEdges で入れる
+      if (p.pts.length < 3) { if (ui.onTrace) ui.onTrace('点が足りません（コースの真ん中を1周押してください）', false); return true; }
+      if (ui.onCenter) ui.onCenter(p.pts.map((q) => q.slice()));
+      return true;
+    }
     if (p.pts.length < 2) { if (ui.onTrace) ui.onTrace('点が足りません（2つ以上押してください）', false); return true; }
     const pts = densify(p.pts, TRACE_STEP_PX / p.geo.k), len = cumLen(pts)[pts.length - 1];
     if (len < TRACE_MIN_M) { if (ui.onTrace) ui.onTrace(`点のあいだが短すぎます（${TRACE_MIN_M} m より離して押してください）`, false); return true; }
@@ -713,7 +728,7 @@ const OutlineEditor = (() => {
   function click(x, y, geo) {
     if (!st) return;
     const tol = tolM(geo), t = st.tool;
-    if (t === 'points') { pointsClick(x, y, geo); return; }
+    if (t === 'points' || t === 'center') { pointsClick(x, y, geo); return; }
     let done = false;
     if (t === 'smooth' || t === 'straight' || t === 'erase' || t === 'zebraAdd') {
       const kinds = t === 'erase' ? ['line', 'kerb'] : ['line'];
@@ -758,9 +773,9 @@ const OutlineEditor = (() => {
     if (t === 'move') st.hover = pickGrab(x, y, tol);
     else if (t === 'join') st.hover = pickEnd(x, y, tol);
     else if (t === 'zebraDel') st.hover = pickPath(x, y, tol, ['kerb']);
-    else if (t === 'board' || t === 'trace' || t === 'points') { st.hover = null; if (st.picks) st.picks.cursor = [x, y]; }
+    else if (t === 'board' || t === 'trace' || t === 'points' || t === 'center') { st.hover = null; if (st.picks) st.picks.cursor = [x, y]; }
     else st.hover = pickPath(x, y, tol, t === 'erase' ? ['line', 'kerb'] : ['line']);
-    return st.hover ? (t === 'move' ? 'grab' : 'pointer') : t === 'board' ? 'copy' : t === 'trace' || t === 'points' ? 'crosshair' : null;
+    return st.hover ? (t === 'move' ? 'grab' : 'pointer') : t === 'board' ? 'copy' : t === 'trace' || t === 'points' || t === 'center' ? 'crosshair' : null;
   }
 
   // 図の上に、点・押した1か所目・拾える所を描く（コース図そのものは map.js が view() から描く）
@@ -828,6 +843,20 @@ const OutlineEditor = (() => {
     changed();
     return add.length;
   }
+  // 真ん中から作る（SP-10-46）：自動で作った図 outline（緯度経度）のコースの縁とゼブラで、いまのコースの縁とゼブラを入れ替える。
+  // ピットロード・その他の舗装・看板は残す（ひとつ戻すで戻せる）。入れた縁の本数
+  function replaceEdges(outline, toXY) {
+    if (!st) return 0;
+    const got = parse(outline, toXY);
+    const edges = got.lines.filter((l) => l.kind === 'edge');
+    if (!edges.length) return 0;
+    snapshot();
+    st.lines = st.lines.filter((l) => l.kind !== 'edge').concat(edges);
+    st.kerbs = got.kerbs;
+    st.pend = null; st.grab = null; st.hover = null;
+    changed();
+    return edges.length;
+  }
   // 種類 kind の線（m の点の並び。輪の線は頭の点を終わりにも足す）
   function linesOf(kind) {
     return st ? st.lines.filter((l) => l.kind === kind && l.pts.length >= 2).map((l) => (l.closed ? l.pts.concat([l.pts[0]]) : l.pts)) : [];
@@ -835,7 +864,7 @@ const OutlineEditor = (() => {
 
   return {
     TOOLS, GESTURE, remap,
-    load, dump, view, undo, redo, down, move, up, click, hoverAt, overlay, applyTrace, addLines, linesOf,
+    load, dump, view, undo, redo, down, move, up, click, hoverAt, overlay, applyTrace, addLines, linesOf, replaceEdges,
     active: () => !!st,
     stop() { st = null; },
     dirty: () => !!(st && st.dirty),

@@ -382,6 +382,59 @@ class Store:
         self.outlines.clear_edit(course, la, lo)
         return self.outline(sid)
 
+    # 走行の無いコース（コースだけ開く。SP-10-46）。手で直したコース図はコースの名前で残すので、あとで開く走行と同じものになる
+    def course_outline(self, course):
+        """コースの名前だけでコース図を出す。手で直したものが無ければ空の図（なぞる・真ん中から作るで描く）"""
+        if not isinstance(course, str) or not course:
+            raise outline.OutlineError('コースの名前が無い')
+        e = self.outlines.edited(course, None, None)
+        base = {'version': outline.VERSION, 'course': course, 'attribution': outline.ATTRIBUTION, 'complete': True,
+                'share': None, 'laps': 0, 'course_only': True}
+        if e is None:
+            return {**base, 'lines': [], 'kinds': [], 'kerbs': [], 'boards': [], 'edited': False, 'saved_at': None, 'width_m': None}
+        return {**base, 'lines': e['lines'], 'kinds': e['kinds'], 'kerbs': e['kerbs'], 'boards': e['boards'], 'edited': True,
+                'saved_at': e.get('saved_at'), 'width_m': e.get('width_m')}
+
+    def course_outline_save(self, course, data):
+        if not isinstance(course, str) or not course:
+            raise outline.OutlineError('コースの名前が無い')
+        old = self.outlines.edited(course, None, None)
+        self.outlines.save_edit(course, None, None, data, (old or {}).get('width_m'))
+        return self.course_outline(course)
+
+    def course_outline_reset(self, course):
+        if not isinstance(course, str) or not course:
+            raise outline.OutlineError('コースの名前が無い')
+        self.outlines.clear_edit(course, None, None)
+        return self.course_outline(course)
+
+    def outline_from_center(self, pts):
+        """コースの真ん中を押した点（[[lat, lon], …]、1周）を案内にして、縁・ゼブラを自動で作る（残さない）"""
+        if not isinstance(pts, list) or not 3 <= len(pts) <= 2000:
+            raise outline.OutlineError('真ん中の点は3つ以上')
+        p = np.array([q for q in outline.check_edit({'lines': [pts]})['lines'][0]], float)
+        p = np.vstack([p, p[:1]])                       # 1周に閉じる
+        lat0 = float(p[:, 0].mean())
+        x, y = p[:, 1] * outline.M_PER_DEG * np.cos(np.radians(lat0)), p[:, 0] * outline.M_PER_DEG
+        s = np.concatenate(([0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))))
+        if s[-1] < 200:
+            raise outline.OutlineError(f'1周が短すぎます（{s[-1]:.0f} m。コースの真ん中を1周押してください）')
+        ss = np.arange(0.0, s[-1], 1.0)
+        la, lo = np.interp(ss, s, p[:, 0]), np.interp(ss, s, p[:, 1])
+        try:                                            # 押した点は真ん中から数 m ずれるので、一度縁を測って真ん中へ寄せてから作る
+            origin, gx, gy, nx, ny = outline.guide(la, lo)
+            segs, _ok = self.outlines.edges(origin, gx, gy)
+            d, _src, _okp = self.outlines.measure(origin, gx, gy, nx, ny, segs, np.zeros((len(gx), 2)))
+            c = self.outlines.center(gx, gy, nx, ny, d)
+            if c is not None:
+                kx = outline.M_PER_DEG * np.cos(np.radians(origin[0]))
+                la, lo = origin[0] + c[1] / outline.M_PER_DEG, origin[1] + c[0] / kx
+        except outline.OutlineError:
+            pass
+        out = self.outlines.build(la, lo)
+        out['length_m'] = round(float(s[-1]))
+        return out
+
     def channel_names(self):
         """開いている走行の、元のチャンネルの名前"""
         with self.lock:
@@ -767,6 +820,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': False, 'error': str(e.args[0])}, 400)
             except outline.OutlineError as e:
                 return self._json({'ok': False, 'error': str(e)}, 400)
+        if path == '/api/outline/center':        # コースの真ん中の点から縁・ゼブラを作る（SP-10-46）。走行の中身は使わない
+            try:
+                return self._json({'ok': True, 'outline': self.store.outline_from_center(body.get('pts'))})
+            except outline.OutlineError as e:
+                return self._json({'ok': False, 'error': str(e)}, 400)
+        if path in ('/api/outline', '/api/outline/save', '/api/outline/reset') and 'course' in body and 'id' not in body:
+            course = body.get('course')                 # 走行の無いコース（コースだけ開く。SP-10-46）
+            try:
+                if path == '/api/outline/save':
+                    o = self.store.course_outline_save(course, body.get('outline'))
+                elif path == '/api/outline/reset':
+                    o = self.store.course_outline_reset(course)
+                else:
+                    o = self.store.course_outline(course)
+                return self._json({'ok': True, 'outline': o})
+            except outline.OutlineError as e:
+                return self._json({'ok': False, 'error': str(e)}, 400)
+            except OSError as e:
+                return self._json({'ok': False, 'error': f'残せませんでした（{e.strerror or e}）'}, 500)
         if path in ('/api/outline', '/api/outline/save', '/api/outline/reset'):
             sid, rebuild = body.get('id'), bool(body.get('rebuild'))
             if not isinstance(sid, str):

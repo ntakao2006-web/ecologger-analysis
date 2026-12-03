@@ -482,5 +482,44 @@ class PointsTest(unittest.TestCase):
         self.assertEqual(o['calls'], 2)
 
 
+CENTER = SCRIPT.split('fresh();')[0] + r"""
+let got = null;
+const ui2 = { ...ui, onCenter: (pts) => { got = pts; }, onTrace: () => {} };
+const pit = [[0, -20], [100, -20]];
+E.load({ lines: [ring, pit], kinds: ['edge', 'pit'], kerbs: [], boards: [{ lat: 10, lon: 10, text: '100' }] }, id, ui2);
+E.setTool('center');
+E.click(10, 10, geo); E.click(10, 10, geo);              // 1点目のダブルクリックは数えない
+E.click(90, 10, geo); E.click(90, 10, geo);              // 2点ではまだ作らない（点として数える）
+out.early = got;
+E.click(50, 90, geo); E.click(50, 90, geo);              // 3点そろってダブルクリックで渡す
+out.got = got;
+// 作った図：縁2本・ゼブラ1本（緯度経度＝そのまま m）。ピットロード・看板は残り、縁は入れ替わる
+const auto = { lines: [[[0, 0], [0, 50], [0, 100]], [[10, 0], [10, 50], [10, 100]]], kinds: ['edge', 'edge'],
+               kerbs: [{ w: 1, pts: [[-0.5, 10], [-0.5, 20], [-0.5, 30]] }] };
+out.n = E.replaceEdges(auto, id);
+out.after = E.counts();
+out.kinds = E.dump(id).kinds;
+out.none = E.replaceEdges({ lines: [], kinds: [], kerbs: [] }, id);
+out.undo = E.undo() && E.counts();
+console.log(JSON.stringify(out));
+"""
+
+
+class CenterTest(unittest.TestCase):
+    """真ん中から作る（SP-10-46）"""
+
+    def test_center_points_then_replace_edges(self):
+        r = subprocess.run([NODE, '-e', CENTER, str(JS)], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout)
+        self.assertIsNone(o['early'])
+        self.assertEqual(o['got'], [[10, 10], [90, 10], [50, 90]])
+        self.assertEqual(o['n'], 2)
+        self.assertEqual(o['after'], {'lines': 3, 'points': 8, 'kerbs': 1, 'boards': 1})
+        self.assertEqual(o['kinds'], ['pit', 'edge', 'edge'])
+        self.assertEqual(o['none'], 0)
+        self.assertEqual(o['undo'], {'lines': 2, 'points': 202, 'kerbs': 0, 'boards': 1})
+
+
 if __name__ == '__main__':
     unittest.main()

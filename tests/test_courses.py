@@ -5,6 +5,8 @@ import sys
 import tempfile
 import unittest
 import urllib.request
+
+import numpy as np
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -156,6 +158,63 @@ class CourseServerTest(unittest.TestCase):
         self.assertFalse(j['ok'])
         j = self.call('/api/courses/save', {'id': 'sample', 'line': {'lat': 'a'}, 'sectors': []})
         self.assertFalse(j['ok'])
+
+
+class CourseOnlyTest(unittest.TestCase):
+    """走行の無いコース（コースだけ開く。SP-10-46）のコース図"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.sample = write_sample(root / 'sample.ecorun')
+        self.course = json.loads((self.sample / 'session.json').read_text(encoding='utf-8'))['course']['name']
+        self.store = server.Store(root / 'home')
+        self.srv, self.url = server.start(0, self.store)
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+
+    call = CourseServerTest.call
+
+    def test_outline_by_course_name_is_shared_with_runs(self):
+        j = self.call('/api/outline', {'course': self.course})
+        self.assertTrue(j['ok'], j)
+        self.assertEqual((j['outline']['lines'], j['outline']['edited'], j['outline']['course_only']), ([], False, True))
+        edge = [[CENTER[0], CENTER[1]], [CENTER[0] + 0.001, CENTER[1]], [CENTER[0] + 0.001, CENTER[1] + 0.001]]
+        j = self.call('/api/outline/save', {'course': self.course, 'outline': {'lines': [edge], 'kerbs': [], 'boards': []}})
+        self.assertTrue(j['ok'], j)
+        self.assertTrue(j['outline']['edited'])
+        sid = self.store.open(self.sample)['id']          # あとで開いた走行にも、同じコース図が出る
+        o = self.store.outline(sid)
+        self.assertTrue(o['edited'])
+        self.assertEqual(o['lines'], [edge])
+        j = self.call('/api/outline/reset', {'course': self.course})
+        self.assertEqual(j['outline']['lines'], [])
+        j = self.call('/api/outline', {'course': ''})
+        self.assertFalse(j['ok'])
+
+    def test_center_builds_from_closed_densified_guide(self):
+        got = {}
+        def build(lat, lon, *a):
+            got['lat'], got['lon'] = lat, lon
+            return {'lines': [], 'kinds': [], 'kerbs': [], 'complete': True, 'width_m': None}
+        self.store.outlines.build = build
+        # 真ん中へ寄せる一手は、縁が見つからないことにする（ネットを使わない）
+        self.store.outlines.edges = lambda origin, x, y: (np.zeros((0, 4)), True)
+        self.store.outlines.measure = lambda origin, gx, gy, nx, ny, segs, lo, hi=None: (np.full((len(gx), 2), np.nan), None, True)
+        k = 111320.0 * math.cos(math.radians(CENTER[0]))
+        sq = [[CENTER[0], CENTER[1]], [CENTER[0], CENTER[1] + 100 / k], [CENTER[0] + 100 / 111320.0, CENTER[1] + 100 / k],
+              [CENTER[0] + 100 / 111320.0, CENTER[1]]]
+        j = self.call('/api/outline/center', {'pts': sq})
+        self.assertTrue(j['ok'], j)
+        self.assertEqual(j['outline']['length_m'], 400)            # 4点を1周に閉じて 400 m
+        self.assertGreaterEqual(len(got['lat']), 390)               # 1 m おきにしてから作る
+        j = self.call('/api/outline/center', {'pts': [sq[0], [CENTER[0], CENTER[1] + 50 / k], [CENTER[0] + 10 / 111320.0, CENTER[1]]]})
+        self.assertFalse(j['ok'])
+        self.assertIn('短すぎ', j['error'])
+        self.assertFalse(self.call('/api/outline/center', {'pts': [[1, 2]]})['ok'])
 
 
 if __name__ == '__main__':

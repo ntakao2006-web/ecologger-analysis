@@ -14,6 +14,8 @@
     <button id="open" type="button" title="走行のフォルダー（.ecorun）を選んで開きます。選ぶ窓は、前回開いた走行のあるフォルダーから始まります">走行を開く…</button>
   </span>
   <select id="recent" aria-label="最近開いた走行"><option value="">最近開いた走行</option></select>
+  <select id="coursepick" aria-label="コースだけ開く" title="走行を開かずに、ロガーのコースの設定のコースを航空写真の上に開きます。初めて走るコースで、走る前にコントロールライン・セクターの線とコース図を用意しておくため。線は「線を直す」→「ロガーへ渡す」でロガーの設定へ、コース図は「コース図を直す」→「保存」で残り、あとでそのコースの走行を開いたときにも出ます"><option value="">コースだけ開く</option></select>
+  <button id="courseclose" type="button" hidden>コースを閉じる</button>
   <div class="seg" role="radiogroup" aria-label="周の切り方">
     <label title="コースの線で、測位から周を切り直したもの"><input type="radio" name="mode" value="app" checked>コースの線で切った周</label>
     <label title="ロガーが走りながら数えた周"><input type="radio" name="mode" value="logger">ロガーの数え</label>
@@ -135,6 +137,7 @@
         <button type="button" data-tool="board" title="キーの 8、または図の上で右ボタンを押したまま左上へ引く">看板</button>
         <button type="button" data-tool="trace" title="キーの 9。縁をざっとなぞると、航空写真・地図の縁へ吸い付いた線にします">なぞる</button>
         <button type="button" data-tool="points" title="キーの P。正しい縁の上を数か所押し、ダブルクリックか Enter で、点のあいだを縁へ吸い付かせ直します">点で直す</button>
+        <button type="button" data-tool="center" title="キーの C。コースの真ん中を1周、点で押していき、ダブルクリックか Enter で、縁とゼブラを航空写真・地図から自動で作ります（走る前のコースの準備用）">真ん中から作る</button>
         <button type="button" data-tool="kind" title="キーの 0。線を押すと、その線の種類を右の欄で選んだものにします">線の種類</button>
         <label title="線の種類を変える・なぞるで足すときの種類。ピットロードは破線、その他の舗装（使っていないシケイン・ショートコース・エスケープゾーン）は点線で描きます">種類 <select id="oekind"><option value="edge">コースの縁</option><option value="pit">ピットロード</option><option value="other">その他の舗装</option></select></label>
         <button id="oepit" type="button" title="ピットに入って出た通過の測位から、ピットロードの縁を作って足します（いまの「コースの縁」の線の外を通った所から。航空写真の境目へ吸い付けます）">ピットロードを足す</button></div>
