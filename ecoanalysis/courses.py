@@ -193,7 +193,7 @@ def plan(folder, cid, line, sectors):
     if not NAME.match(cid):
         raise CourseError('コースの設定の名前がおかしい')
     if not (Path(folder) / f'{cid}.json').is_file():
-        raise CourseError(f'ロガーのコースの設定 {cid}.json がありません。新しいコースは「コースだけ開く」の「新しいコースを作る…」か、ロガーのアプリの「コースと線」で作ってください')
+        raise CourseError(f'ロガーのコースの設定 {cid}.json がありません。新しいコースは「コースだけ開く」の「新しいコースを作る…」か、EcoLoggerの「いまの様子」の「いまの車・コース」で作ってください')
     try:
         new_line = clean_line(line)
         new_secs = [clean_line(s) for s in (sectors or [])]
@@ -223,7 +223,7 @@ def plan(folder, cid, line, sectors):
     notes = ['変えるのは線（コントロールラインとセクターの線の場所・向き・幅）だけです。1周の最短・ピット・車載画面の値・スタート／ゴールの線はそのまま。',
              '今のファイルは、保存する前に控えます。',
              'このファイルはロガーの公開のリポジトリに入ります。サーキットなど、人に見られてよい場所の線だけにしてください。',
-             '保存しても、本体の線は変わりません。本体へは、ロガーのアプリの「コースと線」で、この設定を選んで「本体へ入れる」で入れます。']
+             '保存しても、本体の線は変わりません。本体へは、EcoLoggerの「いまの様子」の「いまの車・コース」で、この設定を選んで「本体へ入れる」で入れます。']
     return {'id': cid, 'name': d.get('name') or cid, 'same': not changes,
             'changes': changes or ['変わる所はありません（ロガーの設定の線は、もう同じです）'], 'notes': notes, 'data': data}
 

@@ -1303,7 +1303,7 @@ function renderCoursePick() {
 }
 
 // 新しいコースを作る（SP-10-47）：まだロガーのコースの設定が無いコース（初めて行くサーキット）の設定を、Googleマップの座標から作る。
-// 中身はロガーのアプリ「コースと線」が新しいコースを作るときと同じで、線は仮の場所・向き。作ったらそのコースを開いて線を置き直す
+// 中身はEcoLoggerの線の画面が新しいコースを作るときと同じで、線は仮の場所・向き。作ったらそのコースを開いて線を置き直す
 const NEW_COURSE = '__new__';
 let newCourseThen = null;
 function openNewCourse(pre = {}, then = null) {
@@ -1443,7 +1443,7 @@ async function toLogger() {
       showCourseOnly();
     } else if (state.draft) renderDraft();        // 作って渡したあとは、ボタンを「ロガーへ渡す」に戻す
     renderLineControls();
-    status(`ロガーの設定 ${j.id}.json の線を書き換えました（${j.changes.join('・')}）。本体へは、ロガーのアプリの「コースと線」で ${j.id} を選んで「本体へ入れる」で入れます`, 'ok');
+    status(`ロガーの設定 ${j.id}.json の線を書き換えました（${j.changes.join('・')}）。本体へは、EcoLoggerの「いまの様子」の「いまの車・コース」で ${j.id} を選んで「本体へ入れる」で入れます`, 'ok');
   } catch (e) { status('裏の処理とつながっていません', 'ng'); }
 }
 
