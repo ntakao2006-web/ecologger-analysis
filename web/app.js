@@ -1333,12 +1333,12 @@ async function saveNewCourse() {
   await openCourse(j.id);
   if (state.courseOnly && state.courseOnly.id === j.id) {
     startEdit();
-    status(`コース「${j.name}」（${j.id}.json）を作りました。航空写真でコントロールラインの所を押して線を置き、向きを走る向きに合わせて「ロガーへ渡す」で保存してください`, 'ok');
+    status(`コース「${j.name}」（${j.id}.json）を作りました。航空写真でコントロールラインの所を押して線を置き、向きを走る向きに合わせて「コースの設定に保存…」か「本体へ入れる…」を押してください`, 'ok');
   }
 }
 
 function courseSession(c) {
-  return { id: 'course:' + c.id, courseOnly: true, setting: c.id, course: c.name, line: c.line, sectors: c.sectors,
+  return { id: 'course:' + c.id, courseOnly: true, setting: c.id, course: c.name, line: c.line, sectors: c.sectors, start: c.start || null, goal: c.goal || null,
            line_name: null, line_names: [], splits: [], split_names: [] };
 }
 
@@ -1350,11 +1350,11 @@ async function openCourse(id) {
   const c = ((state.logger && state.logger.courses) || []).find((x) => x.id === id && !x.error);
   if (!c) { status('そのコースの設定が読めません', 'ng'); renderCoursePick(); return; }
   if (state.outedit) stopOutlineEdit();
-  state.courseOnly = { id: c.id, name: c.name, line: c.line, sectors: c.sectors };
+  state.courseOnly = { id: c.id, name: c.name, line: c.line, sectors: c.sectors, start: c.start || null, goal: c.goal || null };
   state.picked.clear();                  // 走行の周の線は描かない（周の選びは外すだけ）
   $('photo').checked = true; $('outline').checked = true;
   render();
-  status(`コース「${c.name}」を開きました。線は「線を直す」→「ロガーへ渡す」、コース図は「コース図を直す」の「真ん中から作る」・「なぞる」・「点で直す」で用意できます`, 'ok');
+  status(`コース「${c.name}」を開きました。線は「線を直す」→「本体へ入れる…」（保存だけなら「コースの設定に保存…」）、コース図は「コース図を直す」の「真ん中から作る」・「なぞる」・「点で直す」で用意できます`, 'ok');
 }
 
 function closeCourse() {
@@ -1426,7 +1426,7 @@ async function toLogger() {
     openNewCourse({ name: state.refSession.course, place: `${d.line.lat.toFixed(7)}, ${d.line.lon.toFixed(7)}` }, () => toLogger());
     return;
   }
-  const body = { id: lc.id, line: d.line, sectors: d.sectors };
+  const body = { id: lc.id, line: d.line, sectors: d.sectors, start: d.start, goal: d.goal };
   try {
     let j = await api('courses/plan', body);
     if (!j.ok) { status(j.error, 'ng'); return; }
@@ -1437,25 +1437,27 @@ async function toLogger() {
     await loadLoggerCourses();
     if (d.courseOnly && state.courseOnly) {        // コースだけ：書き戻した線をそのまま出す
       const c = state.logger.courses.find((x) => x.id === j.id && !x.error);
-      if (c) Object.assign(state.courseOnly, { line: c.line, sectors: c.sectors });
+      if (c) Object.assign(state.courseOnly, { line: c.line, sectors: c.sectors, start: c.start || null, goal: c.goal || null });
       state.draft = null;
       renderDraft();
       showCourseOnly();
-    } else if (state.draft) renderDraft();        // 作って渡したあとは、ボタンを「ロガーへ渡す」に戻す
+    } else if (state.draft) renderDraft();        // 作って保存したあとは、ボタンを「コースの設定に保存」に戻す
     renderLineControls();
-    status(`ロガーの設定 ${j.id}.json の線を書き換えました（${j.changes.join('・')}）。本体へは、EcoLoggerの「いまの様子」の「いまの車・コース」で ${j.id} を選んで「本体へ入れる」で入れます`, 'ok');
+    status(`ロガーの設定 ${j.id}.json の線を書き換えました（${j.changes.join('・')}）。本体の線はまだ変わっていません（入れるときは「本体へ入れる…」）`, 'ok');
   } catch (e) { status('裏の処理とつながっていません', 'ng'); }
 }
 
 function mapLines() {
-  if (state.draft) return { line: state.draft.line, sectors: state.draft.sectors, splits: [], selected: state.draft.selected, draft: true };
+  const dr = state.draft;
+  if (dr) return { line: dr.line, sectors: dr.sectors, start: dr.start, goal: dr.goal, splits: [], selected: dr.selected, selLine: draftGate(dr), draft: true };
   const d = state.secdraft;
   if (d && state.refSession) {
     return { line: state.refSession.line, sectors: state.refSession.sectors, selected: null, draft: false, splitEdit: true, splitSel: d.sel,
              splits: d.items.map((x) => x.line), splitLabels: d.items.map((x, i) => splitLabel(i, x.name)) };
   }
   const s = state.refSession;
-  return s ? { line: s.line, sectors: s.sectors, splits: state.mode === 'app' ? s.splits || [] : [], selected: null, draft: false,
+  return s ? { line: s.line, sectors: s.sectors, start: s.courseOnly ? s.start : null, goal: s.courseOnly ? s.goal : null,
+               splits: state.mode === 'app' ? s.splits || [] : [], selected: null, draft: false,
                splitLabels: (s.splits || []).map((_, i) => splitLabel(i, (s.split_names || [])[i + 1])) } : null;
 }
 
@@ -1470,15 +1472,19 @@ function renderDraft() {
   const t = $('linetarget');
   t.textContent = '';
   t.append(el('option', { value: '0' }, 'コントロールライン'));
+  if (d.start) t.append(el('option', { value: 'st' }, 'スタートの線'));
+  if (d.goal) t.append(el('option', { value: 'go' }, 'ゴールの線'));
   d.sectors.forEach((_, i) => t.append(el('option', { value: String(i + 1) }, `セクターの線 ${i + 1}（S${i + 1}｜S${i + 2}）`)));
   t.value = String(d.selected);
-  const cur = d.selected === 0 ? d.line : d.sectors[d.selected - 1];
+  const cur = draftGate(d);
   $('linewidth').value = cur ? cur.width_m : '';
   $('linebearing').value = cur ? cur.bearing : '';
   $('linename').hidden = $('saveline').hidden = !!d.courseOnly;   // コースだけ：線はロガーの設定へ渡すだけ（線の版は走行を開いてから）
   const lc = loggerCourse(state.refSession);
   $('tologger').disabled = !(state.logger && state.logger.dir);       // 設定がまだ無いコースは、作ってから渡す（SP-10-47）
-  $('tologger').textContent = lc || !state.logger ? 'ロガーへ渡す…' : 'ロガーの設定を作って渡す…';
+  $('tologger').textContent = lc || !state.logger ? 'コースの設定に保存…' : 'コースの設定を作って保存…';
+  $('toputdevice').disabled = !(state.logger && state.logger.dir);
+  $('addstart').hidden = !!d.start; $('addgoal').hidden = !!d.goal;
   $('delsector').disabled = d.selected === 0;
   CourseMap.redraw();
 }
@@ -1488,8 +1494,9 @@ function startEdit() {
   if (!s) return;
   if (state.secdraft) { status('区間を直している間は、線を直せません（区間の「保存」か「やめる」を先に）', 'ng'); return; }
   const copy = (x) => (x ? { ...x } : null);
+  const ends = s.courseOnly ? s : loggerCourse(s) || {};     // スタート／ゴールの線はコースの設定のもの（走行の書き出しには無い）
   state.draft = { course: s.course, line: copy(s.line) || { lat: 0, lon: 0, bearing: 0, width_m: 30 },
-                  sectors: (s.sectors || []).map(copy), selected: 0, courseOnly: !!s.courseOnly };
+                  sectors: (s.sectors || []).map(copy), start: copy(ends.start), goal: copy(ends.goal), selected: 0, courseOnly: !!s.courseOnly };
   $('linename').value = s.line_name || '';
   renderDraft();
 }
@@ -1497,12 +1504,104 @@ function startEdit() {
 function placeLine(p) {
   const d = state.draft;
   if (!d) return;
-  const width = d.selected === 0 ? d.line.width_m : (d.sectors[d.selected - 1] || {}).width_m || 30;
-  const prev = d.selected === 0 ? d.line : d.sectors[d.selected - 1];
+  const prev = draftGate(d);
+  const width = (prev || {}).width_m || 30;
   const bearing = p.bearing === null || p.bearing === undefined ? (prev ? prev.bearing : 0) : p.bearing;   // 走行が無ければ向きはそのまま
   const line = { lat: +p.lat.toFixed(8), lon: +p.lon.toFixed(8), bearing: +bearing.toFixed(1), width_m: width };
-  if (d.selected === 0) d.line = line; else d.sectors[d.selected - 1] = line;
+  setDraftGate(d, line);
   renderDraft();
+}
+
+// 直している線のうち選んでいる1本（selected：0＝コントロールライン、1〜＝セクターの線、'st'・'go'＝スタート・ゴール。SP-14-4）
+function draftGate(d, k = d.selected) { return k === 'st' ? d.start : k === 'go' ? d.goal : k === 0 ? d.line : d.sectors[k - 1]; }
+function setDraftGate(d, line, k = d.selected) {
+  if (k === 'st') d.start = line; else if (k === 'go') d.goal = line; else if (k === 0) d.line = line; else d.sectors[k - 1] = line;
+}
+
+// ---------------------------------------------------------------- 本体へ入れる（SP-14-4、SPEC.md 7-8）
+// コースの設定に保存してから、PCのEcoLoggerアプリに入れてもらう（解析アプリは本体とつながない）。
+// 入れる前に、設定と本体の変わる所を見せる。LTEのときと、レーシングスピード以上で走っているときは4桁の数字で確かめる（EcoLoggerの決まりのまま）
+let putPlan = null;
+async function putDevice() {
+  const d = state.draft;
+  if (!d) return;
+  await loadLoggerCourses();
+  const lc = loggerCourse(state.refSession);
+  if (!lc) {
+    if (!(state.logger && state.logger.dir)) { status(state.logger ? state.logger.where : '裏の処理とつながっていません', 'ng'); return; }
+    openNewCourse({ name: state.refSession.course, place: `${d.line.lat.toFixed(7)}, ${d.line.lon.toFixed(7)}` }, () => putDevice());
+    return;
+  }
+  const body = { id: lc.id, line: d.line, sectors: d.sectors, start: d.start, goal: d.goal };
+  status('PCのEcoLoggerアプリに、本体のいまの線を聞いています（EcoLoggerが開いていなければ起こします）…');
+  let j;
+  try { j = await api('logger/put_plan', body); } catch (e) { status('裏の処理とつながっていません', 'ng'); return; }
+  if (!j.ok) { status(j.error, 'ng'); return; }
+  status('');
+  const dev = j.device, box = $('putbody');
+  box.textContent = '';
+  if (dev.problems) {
+    box.append(el('p', {}, '入れられません。線の形がおかしい所があります。'), el('ul', {}, ...dev.problems.map((x) => el('li', {}, x))));
+    putPlan = null;
+  } else {
+    box.append(el('p', {}, el('b', {}, dev.title)), el('ul', {}, ...dev.changes.map((x) => el('li', {}, x))),
+      ...dev.notes.map((x) => el('p', { class: 'note' }, x)),
+      el('p', {}, `コースの設定 ${j.file.id}.json：` + (j.file.same ? 'もう同じ線です（書き換えません）' : j.file.changes.join('・') + '（入れる前に保存します。前のファイルは控えます）')));
+    putPlan = { body, code: dev.need_code ? String(1000 + Math.floor(Math.random() * 9000)) : '' };
+  }
+  $('putcoderow').hidden = !(putPlan && putPlan.code);
+  $('putcode').textContent = putPlan ? putPlan.code : '';
+  $('putinput').value = ''; $('putmsg').textContent = ''; $('putmsg').className = 'calcmsg';
+  $('putgo').disabled = !putPlan; $('putgo').hidden = !putPlan;
+  $('putgo').textContent = dev.direct ? '本体へ入れる' : 'LTEで送る';
+  $('putdlg').showModal();
+  if (putPlan && putPlan.code) $('putinput').focus();
+}
+
+async function putGo() {
+  const p = putPlan, msg = (t, k) => { $('putmsg').textContent = t; $('putmsg').className = 'calcmsg' + (k ? ' ' + k : ''); };
+  if (!p) return;
+  if (p.code && $('putinput').value.trim() !== p.code) { msg('数字が違います。上の4桁をそのまま入れてください。', 'ng'); return; }
+  $('putgo').disabled = true;
+  let j;
+  try { j = await api('logger/put', { ...p.body, confirmed: !!p.code }); } catch (e) { msg('裏の処理とつながっていません', 'ng'); $('putgo').disabled = false; return; }
+  if (!j.ok) { msg(j.error, 'ng'); $('putgo').disabled = false; return; }
+  putPlan = null;
+  await loadLoggerCourses();
+  // 入れ終わるまで、EcoLoggerの操作の結果を見る（本体から読み直した値が返る）
+  const t0 = Date.now();
+  let op = null;
+  while (Date.now() - t0 < 90000) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try { const o = await api('logger/op', {}); op = o.ok ? o.op : null; } catch (e) { op = null; }
+    if (op && op.kind === 'line' && op.running) msg(`${op.name}：${op.via}で送りました。返事を待っています…（${Math.round(Date.now() / 1000 - op.started)}秒／最大${op.seconds}秒）`);
+    if (op && op.kind === 'line' && !op.running && op.ended * 1000 >= t0 - 2000) break;
+  }
+  if (!(op && op.kind === 'line' && !op.running)) { msg('EcoLoggerの返事が分かりません。EcoLoggerの「いまの様子」で本体の線を確かめてください。', 'ng'); return; }
+  $('putdlg').close();
+  const d = state.draft;
+  if (op.ok && d && d.courseOnly && state.courseOnly) {
+    const c = state.logger.courses.find((x) => x.id === p.body.id && !x.error);
+    if (c) Object.assign(state.courseOnly, { line: c.line, sectors: c.sectors, start: c.start || null, goal: c.goal || null });
+    state.draft = null; renderDraft(); showCourseOnly();
+  }
+  message(`${op.ok ? '本体へ入れました' : '入れられませんでした'}：${op.name}（${op.via}）`, op.lines);
+  status(op.ok ? `本体へ入れて、コースの設定 ${p.body.id}.json にも保存しました` : '本体へは入っていません（コースの設定には保存しました）', op.ok ? 'ok' : 'ng');
+}
+
+// 車のいまの位置と向きに、選んでいる線を置く（EcoLoggerが本体から読む）
+async function carHere() {
+  const d = state.draft;
+  if (!d) return;
+  status('PCのEcoLoggerアプリに、車のいまの位置を聞いています…');
+  let j;
+  try { j = await api('logger/car_here', {}); } catch (e) { status('裏の処理とつながっていません', 'ng'); return; }
+  if (!j.ok) { status(j.error, 'ng'); return; }
+  const prev = draftGate(d) || {}, moving = j.yaw !== null && j.speed_kmh !== null && j.speed_kmh >= 5;
+  setDraftGate(d, { lat: +j.lat.toFixed(8), lon: +j.lon.toFixed(8), bearing: moving ? +(Math.round(j.yaw * 2) / 2 % 360).toFixed(1) : (prev.bearing ?? 0),
+                    width_m: prev.width_m || 30 });
+  renderDraft();
+  status(`車のいまの位置に置きました${j.hacc_m !== null ? `（測位の誤差 約${j.hacc_m.toFixed(1)} m）` : ''}。${moving ? '向きは車の進む向きです' : '止まっているので、向きは前のままです'}`, 'ok');
 }
 
 async function lineRequest(action, body) {
@@ -1935,14 +2034,21 @@ $('linesel').onchange = (e) => {
 $('linebearing').onchange = (e) => {
   const d = state.draft, b = +e.target.value;
   if (!d || e.target.value === '' || !(b >= 0 && b < 360)) return;
-  const cur = d.selected === 0 ? d.line : d.sectors[d.selected - 1];
+  const cur = draftGate(d);
   if (cur) { cur.bearing = +b.toFixed(1); CourseMap.redraw(); }
 };
 $('flipline').onclick = () => {
-  const d = state.draft, cur = d && (d.selected === 0 ? d.line : d.sectors[d.selected - 1]);
+  const d = state.draft, cur = d && draftGate(d);
   if (cur) { cur.bearing = +((cur.bearing + 180) % 360).toFixed(1); renderDraft(); }
 };
 $('tologger').onclick = toLogger;
+$('toputdevice').onclick = putDevice;
+$('putgo').onclick = putGo;
+$('putcancel').onclick = () => { putPlan = null; $('putdlg').close(); };
+$('putinput').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); putGo(); } };
+$('carhere').onclick = carHere;
+$('addstart').onclick = () => { const d = state.draft; d.start = { ...d.line }; d.selected = 'st'; status('スタートの線を置く所を、図で押してください', 'ok'); renderDraft(); };
+$('addgoal').onclick = () => { const d = state.draft; d.goal = { ...d.line }; d.selected = 'go'; status('ゴールの線を置く所を、図で押してください', 'ok'); renderDraft(); };
 $('coursepick').onchange = (e) => {
   const v = e.target.value;
   if (v === NEW_COURSE) { renderCoursePick(); openNewCourse(); }
@@ -1954,11 +2060,12 @@ $('nccancel').onclick = () => { newCourseThen = null; $('newcoursedlg').close();
 $('courseclose').onclick = closeCourse;
 $('editline').onclick = () => { if (!state.outedit) startEdit(); };
 $('cancelline').onclick = () => { state.draft = null; renderDraft(); };
-$('linetarget').onchange = (e) => { state.draft.selected = +e.target.value; renderDraft(); };
+$('linetarget').onchange = (e) => { const v = e.target.value; state.draft.selected = v === 'st' || v === 'go' ? v : +v; renderDraft(); };
 $('linewidth').onchange = (e) => {
   const d = state.draft, w = +e.target.value;
   if (!d || !(w >= 5 && w <= 300)) return;
-  if (d.selected === 0) d.line.width_m = w; else d.sectors[d.selected - 1].width_m = w;
+  const cur = draftGate(d);
+  if (cur) cur.width_m = w;
   CourseMap.redraw();
 };
 $('addsector').onclick = () => {
@@ -1968,10 +2075,14 @@ $('addsector').onclick = () => {
   status('足したセクターの線を置く所を、図で押してください', 'ok');
   renderDraft();
 };
-$('delsector').onclick = () => { const d = state.draft; if (d.selected > 0) { d.sectors.splice(d.selected - 1, 1); d.selected = 0; renderDraft(); } };
+$('delsector').onclick = () => {
+  const d = state.draft;
+  if (d.selected === 'st') d.start = null; else if (d.selected === 'go') d.goal = null; else if (d.selected > 0) d.sectors.splice(d.selected - 1, 1); else return;
+  d.selected = 0; renderDraft();
+};
 $('saveline').onclick = async () => {
   const d = state.draft, name = $('linename').value.trim();
-  if (d && d.courseOnly) { toLogger(); return; }                // Ctrl+S もロガーへ渡す
+  if (d && d.courseOnly) { toLogger(); return; }                // Ctrl+S もコースの設定に保存
   if (!name) { status('版の名前を入れてください', 'ng'); return; }
   if (await lineRequest('save', { course: d.course, name, line: d.line, sectors: d.sectors })) { state.draft = null; renderDraft(); }
 };

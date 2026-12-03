@@ -4,8 +4,9 @@
 本体へ線を入れ、現地で本体の線を直したときもそこへ保存する。解析アプリはそのファイルを
   - 読む：設定の線を、線の版として取り込む（現地で直した線を解析へ持ってくる）
   - 書く：解析で直した線（コントロールライン・セクターの線）を、設定の線へ書き戻す（ロガーのアプリが本体へ入れる）
-だけで、本体へは直接つながない。書くのは線の場所・向き・幅とセクターの線だけで、1周の最短・ピット・車載画面の値・
-スタート／ゴールの線は触らない。
+だけで、本体へは直接つながない。書くのは線の場所・向き・幅とセクターの線、スタート／ゴールの線（SP-14-4。
+渡したときだけ）で、1周の最短・ピット・車載画面の値は触らない。
+本体へ入れるのは、PCのEcoLoggerアプリに頼む（logger.py。SP-14-4、SPEC.md 7-8）。
   - 作る：まだ設定の無いコース（初めて行くサーキット）の設定を、だいたいの場所から作る（SP-10-47）。中身はロガーの
     アプリ「コースと線」が新しいコースを作るときと同じ形で、1周の最短・ピット・車載画面の値は仮の値。線は作ったあと
     解析アプリで置き直す。
@@ -143,10 +144,19 @@ def listing(folder):
             line = d['line']
             out.append({'id': cid, 'name': d.get('name') or cid, 'line': clean_line(line),
                         'sectors': [clean_line(s) for s in line.get('sectors') or []],
+                        'start': _opt(line.get('start')), 'goal': _opt(line.get('goal')),
                         'mtime': datetime.fromtimestamp(p.stat().st_mtime).strftime('%Y-%m-%d %H:%M')})
         except (CourseError, LineError, OSError) as e:
             out.append({'id': cid, 'name': cid, 'error': str(e)})
     return out
+
+
+def _opt(gate):
+    """スタート／ゴールの線（無ければ None）"""
+    return None if gate is None else clean_line(gate)
+
+
+KEEP = object()     # plan・save で、スタート／ゴールの線を今のファイルのままにする印
 
 
 def for_course(folder, course):
@@ -184,8 +194,8 @@ def describe(old, new, label):
     return f'{label}：{"・".join(parts)}' if parts else None
 
 
-def plan(folder, cid, line, sectors):
-    """解析の線を設定 <cid>.json へ書くと、どうなるか（書かない）。
+def plan(folder, cid, line, sectors, start=KEEP, goal=KEEP):
+    """解析の線を設定 <cid>.json へ書くと、どうなるか（書かない）。start・goal は線1本か None（消す）。渡さなければ今のまま。
     {'id', 'name', 'same', 'changes', 'notes', 'data'（書く中身）}。おかしければ CourseError"""
     if not folder:
         raise CourseError('ロガーのコースの設定のフォルダーが見つかりません')
@@ -193,7 +203,7 @@ def plan(folder, cid, line, sectors):
     if not NAME.match(cid):
         raise CourseError('コースの設定の名前がおかしい')
     if not (Path(folder) / f'{cid}.json').is_file():
-        raise CourseError(f'ロガーのコースの設定 {cid}.json がありません。新しいコースは「コースだけ開く」の「新しいコースを作る…」か、EcoLoggerの「いまの様子」の「いまの車・コース」で作ってください')
+        raise CourseError(f'ロガーのコースの設定 {cid}.json がありません。新しいコースは「コースだけ開く」の「新しいコースを作る…」で作ってください')
     try:
         new_line = clean_line(line)
         new_secs = [clean_line(s) for s in (sectors or [])]
@@ -201,6 +211,10 @@ def plan(folder, cid, line, sectors):
         raise CourseError(str(e))
     if len(new_secs) > MAX_SECTORS:
         raise CourseError(f'セクターの線は{MAX_SECTORS}本まで')
+    try:
+        ends = {k: (v if v is KEEP else _opt(v)) for k, v in (('start', start), ('goal', goal))}
+    except LineError as e:
+        raise CourseError(str(e))
     d = read(folder, cid)
     old_line = d['line']
     old_secs = old_line.get('sectors') or []
@@ -213,17 +227,29 @@ def plan(folder, cid, line, sectors):
         o = clean_line(old_secs[i]) if i < len(old_secs) else None
         n = new_secs[i] if i < len(new_secs) else None
         changes.append(describe(o, n, f'セクターの線 {i + 1}'))
+    for key, label in (('start', 'スタートの線'), ('goal', 'ゴールの線')):
+        if ends[key] is KEEP:
+            continue
+        try:
+            o = _opt(old_line.get(key))
+        except LineError:
+            o = None
+        if o is not None or ends[key] is not None:
+            changes.append(describe(o, ends[key], label))
     changes = [c for c in changes if c]
     data = json.loads(json.dumps(d))
     data['line'].update(new_line)
     data['line']['sectors'] = [dict(s) for s in new_secs]
+    for key in ('start', 'goal'):
+        if ends[key] is not KEEP:
+            data['line'][key] = None if ends[key] is None else dict(ends[key])
     stamp = f'{datetime.now():%Y-%m-%d}'
     if changes:
         data['notes'] = list(d.get('notes') or []) + [f'line（{stamp}）：解析アプリで直して保存した（{"・".join(changes)}）']
-    notes = ['変えるのは線（コントロールラインとセクターの線の場所・向き・幅）だけです。1周の最短・ピット・車載画面の値・スタート／ゴールの線はそのまま。',
+    notes = ['変えるのは線（コントロールライン・スタート・ゴール・セクターの線の場所・向き・幅）だけです。1周の最短・ピット・車載画面の値はそのまま。',
              '今のファイルは、保存する前に控えます。',
              'このファイルはロガーの公開のリポジトリに入ります。サーキットなど、人に見られてよい場所の線だけにしてください。',
-             '保存しても、本体の線は変わりません。本体へは、EcoLoggerの「いまの様子」の「いまの車・コース」で、この設定を選んで「本体へ入れる」で入れます。']
+             '保存しても、本体の線は変わりません。本体へは「本体へ入れる…」で入れます（PCのEcoLoggerアプリが入れます）。']
     return {'id': cid, 'name': d.get('name') or cid, 'same': not changes,
             'changes': changes or ['変わる所はありません（ロガーの設定の線は、もう同じです）'], 'notes': notes, 'data': data}
 
@@ -278,10 +304,10 @@ def create(folder, cid, name, lat, lon):
         return {'id': cid, 'name': name, 'line': line}
 
 
-def save(folder, cid, line, sectors, backups):
+def save(folder, cid, line, sectors, backups, start=KEEP, goal=KEEP):
     """設定 <cid>.json の線を書き換える。前のファイルは backups へ控える。{'id', 'name', 'changes', 'backup'} を返す"""
     with _lock:
-        p = plan(folder, cid, line, sectors)
+        p = plan(folder, cid, line, sectors, start, goal)
         path = Path(folder) / f'{p["id"]}.json'
         if p['same']:
             return {'id': p['id'], 'name': p['name'], 'changes': p['changes'], 'backup': None}
@@ -295,6 +321,6 @@ def save(folder, cid, line, sectors, backups):
             f.write(text)
         tmp.replace(path)
         back = read(folder, p['id'])
-        if clean_line(back['line']) != clean_line(p['data']['line']):
+        if clean_line(back['line']) != clean_line(p['data']['line']) or                 [_opt(back['line'].get(k)) for k in ('start', 'goal')] != [_opt(p['data']['line'].get(k)) for k in ('start', 'goal')]:
             raise CourseError('書いたあと読み直した線が違います（控え：' + str(bak) + '）')
         return {'id': p['id'], 'name': p['name'], 'changes': p['changes'], 'backup': str(bak)}

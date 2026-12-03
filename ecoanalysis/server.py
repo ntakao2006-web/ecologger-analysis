@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import __version__, courses, dynamics, formula, laps, lines, outline, overlay, sections, session, shifts, tiles
+from . import __version__, courses, dynamics, formula, laps, lines, logger, outline, overlay, sections, session, shifts, tiles
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 HOME = Path.home() / '.ecologger-analysis'
@@ -35,6 +35,7 @@ MAX_RANGE = 8 << 20     # 途中から読む頼みに一度で返す上限。終
 MEDIA = re.compile(r'^/media/(s\d+)/(\d+)$')
 TILE = re.compile(r'^/tiles/gsi/(\d{1,2})/(\d{1,6})/(\d{1,6})\.jpg$')
 RANGE = re.compile(r'^bytes=(\d*)-(\d*)$')
+KEEP = courses.KEEP     # スタート／ゴールの線を今のファイルのままにする印（Store の中では courses が関数の名前になるので別名）
 mimetypes.add_type('text/javascript', '.js')
 mimetypes.add_type('video/mp4', '.mp4')
 
@@ -67,6 +68,8 @@ class Store:
         self.tiles = tiles.Tiles(self.home)
         self.outlines = outline.Outlines(self.home, self.tiles)
         self.courses_dir = None     # ロガーのコースの設定のフォルダー（None なら courses.find_dir で探す。試験が差し替える）
+        self.logger_port = logger.PORT   # PCのEcoLoggerアプリ（本体へ入れるときに頼む。SP-14-4。試験が差し替える）
+        self.logger_wake = True     # 動いていなければ起こす（試験は起こさない）
 
     @property
     def cache(self):
@@ -176,14 +179,49 @@ class Store:
         d, where = self._courses_dir()
         return {'dir': str(d) if d else None, 'where': where, 'courses': courses.listing(d)}
 
-    def course_plan(self, cid, line, sectors):
+    def course_plan(self, cid, line, sectors, start=KEEP, goal=KEEP):
         d, _ = self._courses_dir()
-        p = courses.plan(d, cid, line, sectors)
+        p = courses.plan(d, cid, line, sectors, start, goal)
         return {k: v for k, v in p.items() if k != 'data'}
 
-    def course_save(self, cid, line, sectors):
+    def course_save(self, cid, line, sectors, start=KEEP, goal=KEEP):
         d, _ = self._courses_dir()
-        return courses.save(d, cid, line, sectors, self.home / 'course-backups')
+        return courses.save(d, cid, line, sectors, self.home / 'course-backups', start, goal)
+
+    # 本体へ入れる（SP-14-4）：コースの設定に保存して、PCのEcoLoggerアプリに入れてもらう。解析アプリは本体とつながない
+    def _logger(self):
+        if self.logger_wake:
+            d, _ = self._courses_dir()
+            logger.wake(courses_dir=d, port=self.logger_port)
+        elif not logger.running(self.logger_port):
+            raise logger.LoggerError(logger.NOT_RUNNING)
+
+    def put_plan(self, cid, line, sectors, start=KEEP, goal=KEEP):
+        """設定に書く線で、本体へ入れる前の確認（EcoLoggerの line_plan）。設定のファイルも本体もまだ変えない。
+        {'file': 設定の変わる所, 'device': EcoLoggerの確認（via・need_code・changes・notes …か problems）}"""
+        d, _ = self._courses_dir()
+        p = courses.plan(d, cid, line, sectors, start, goal)
+        self._logger()
+        dev = logger.call('/api/op/line_plan', {'line': p['data']['line'], 'course': p['id']}, self.logger_port)
+        return {'file': {k: v for k, v in p.items() if k != 'data'}, 'device': {k: v for k, v in dev.items() if k != 'ok'}}
+
+    def put(self, cid, line, sectors, start=KEEP, goal=KEEP, confirmed=False):
+        """設定に保存してから、その線をEcoLoggerに入れてもらう（入れ終わりは logger_op で見る）"""
+        d, _ = self._courses_dir()
+        self._logger()
+        saved = courses.save(d, cid, line, sectors, self.home / 'course-backups', start, goal)
+        full = courses.read(d, saved['id'])['line']     # 1周の最短なども一緒に送る（EcoLoggerの「この設定の線を本体へ入れる」と同じ）
+        logger.call('/api/op/line_set', {'line': full, 'course': saved['id'], 'confirmed': confirmed is True}, self.logger_port)
+        return {'saved': saved}
+
+    def logger_op(self):
+        return logger.op_state(self.logger_port)
+
+    def car_here(self):
+        """車のいまの位置と向き（EcoLoggerが本体から読む。USB・テザリングのときだけ）"""
+        self._logger()
+        r = logger.call('/api/op/car_here', {}, self.logger_port)
+        return {k: r.get(k) for k in ('lat', 'lon', 'yaw', 'speed_kmh', 'hacc_m')}
 
     def course_create(self, cid, name, place):
         """まだ無いコースの設定を、貼った場所の文字（Googleマップの座標など）から作る（SP-10-47）"""
@@ -917,10 +955,25 @@ class Handler(BaseHTTPRequestHandler):
                 elif path == '/api/courses/import':
                     r = {'sessions': self.store.course_import(body.get('id'), body.get('course'), body.get('name'))}
                 elif path == '/api/courses/plan':
-                    r = self.store.course_plan(body.get('id'), body.get('line'), body.get('sectors'))
+                    r = self.store.course_plan(body.get('id'), body.get('line'), body.get('sectors'), *_ends(body))
                 else:
-                    r = self.store.course_save(body.get('id'), body.get('line'), body.get('sectors'))
+                    r = self.store.course_save(body.get('id'), body.get('line'), body.get('sectors'), *_ends(body))
             except (courses.CourseError, lines.LineError) as e:
+                return self._json({'ok': False, 'error': str(e)}, 400)
+            except OSError as e:
+                return self._json({'ok': False, 'error': f'ロガーのコースの設定を読み書きできません（{e}）'}, 500)
+            return self._json({'ok': True, **r, 'rev': self.store.rev})
+        if path in ('/api/logger/put_plan', '/api/logger/put', '/api/logger/op', '/api/logger/car_here'):   # 本体へ入れる（SP-14-4）
+            try:
+                if path == '/api/logger/put_plan':
+                    r = self.store.put_plan(body.get('id'), body.get('line'), body.get('sectors'), *_ends(body))
+                elif path == '/api/logger/put':
+                    r = self.store.put(body.get('id'), body.get('line'), body.get('sectors'), *_ends(body), confirmed=body.get('confirmed'))
+                elif path == '/api/logger/op':
+                    r = self.store.logger_op()
+                else:
+                    r = self.store.car_here()
+            except (courses.CourseError, lines.LineError, logger.LoggerError) as e:
                 return self._json({'ok': False, 'error': str(e)}, 400)
             except OSError as e:
                 return self._json({'ok': False, 'error': f'ロガーのコースの設定を読み書きできません（{e}）'}, 500)
@@ -956,6 +1009,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': False, 'error': str(e)}, 400)
             return self._json({'ok': True})
         return self._json({'ok': False, 'error': 'not found'}, 404)
+
+
+def _ends(body):
+    """頼みのスタート／ゴールの線（項目が無ければ今のファイルのまま）"""
+    return tuple(body[k] if k in body else KEEP for k in ('start', 'goal'))
 
 
 def start(port=0, store=None):

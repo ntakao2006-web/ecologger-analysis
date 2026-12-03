@@ -131,7 +131,7 @@ def main(argv=None):
         return pick_folder(a.pick_folder, a.pick_start)
 
     paths = [str(Path(p).expanduser().resolve()) for p in a.paths]
-    if paths and hand_over(paths):
+    if hand_over(paths):          # 走行が無くても、開いている窓を前に出すだけにする（EcoLoggerの「線を直す」から。SP-14-4）
         return 0
 
     srv, url = server.start(a.port)

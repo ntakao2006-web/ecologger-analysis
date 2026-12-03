@@ -91,7 +91,7 @@ class CoursesTest(unittest.TestCase):
     def test_refuses_missing_or_bad(self):
         with self.assertRaises(courses.CourseError) as e:
             courses.plan(self.dir, 'fuji', self.line, [])
-        self.assertIn('EcoLogger', str(e.exception))
+        self.assertIn('新しいコースを作る', str(e.exception))
         with self.assertRaises(courses.CourseError):
             courses.plan(self.dir, '../x', self.line, [])
         with self.assertRaises(courses.CourseError):

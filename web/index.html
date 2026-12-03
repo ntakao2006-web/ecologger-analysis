@@ -14,7 +14,7 @@
     <button id="open" type="button" title="走行のフォルダー（.ecorun）を選んで開きます。選ぶ窓は、前回開いた走行のあるフォルダーから始まります">走行を開く…</button>
   </span>
   <select id="recent" aria-label="最近開いた走行"><option value="">最近開いた走行</option></select>
-  <select id="coursepick" aria-label="コースだけ開く" title="走行を開かずに、ロガーのコースの設定のコースを航空写真の上に開きます。初めて走るコースで、走る前にコントロールライン・セクターの線とコース図を用意しておくため。線は「線を直す」→「ロガーへ渡す」でロガーの設定へ、コース図は「コース図を直す」→「保存」で残り、あとでそのコースの走行を開いたときにも出ます。初めて行くコースは、いちばん下の「新しいコースを作る…」で作れます"><option value="">コースだけ開く</option></select>
+  <select id="coursepick" aria-label="コースだけ開く" title="走行を開かずに、ロガーのコースの設定のコースを航空写真の上に開きます。初めて走るコースで、走る前にコントロールライン・セクターの線とコース図を用意しておくため。線は「線を直す」→「本体へ入れる…」で本体とロガーの設定へ（保存だけなら「コースの設定に保存…」）、コース図は「コース図を直す」→「保存」で残り、あとでそのコースの走行を開いたときにも出ます。初めて行くコースは、いちばん下の「新しいコースを作る…」で作れます"><option value="">コースだけ開く</option></select>
   <button id="courseclose" type="button" hidden>コースを閉じる</button>
   <div class="seg" role="radiogroup" aria-label="周の切り方">
     <label title="コースの線で、測位から周を切り直したもの"><input type="radio" name="mode" value="app" checked>コースの線で切った周</label>
@@ -117,12 +117,18 @@
         幅 <input id="linewidth" type="number" min="5" max="300" step="1"> m
         向き <input id="linebearing" type="number" min="0" max="359.9" step="0.1" title="線を越える向き（北から時計回りの度）。ロガーはこの向きに越えたときだけ周を数えます"> °
         <button id="flipline" type="button" title="線を越える向きを逆にします">逆向き</button>
+        <label title="本体は、矢印の向きに越えたときだけ数えます。両方向で数える仕組みは本体にまだ無いので、選べません">数える向き <select id="linedir"><option value="one">矢印の向きだけ</option><option value="both" disabled>両方向（本体に無い）</option></select></label></div>
+      <div class="row">
         <button id="addsector" type="button">セクターの線を足す</button>
-        <button id="delsector" type="button">この線を消す</button></div>
-      <p class="note">図を押すと、選んだ線をそこへ置きます（向きは基準の周の走る向き）。周は保存したときに切り直します。「ロガーへ渡す」はロガーのコースの設定の線を書き換え、本体へはEcoLoggerの「いまの様子」の「いまの車・コース」で入れます。</p>
+        <button id="addstart" type="button" title="スタートがコントロールラインと別の場所にあるコース（エコランなど）の、最初に1回だけ越える線">スタートの線を足す</button>
+        <button id="addgoal" type="button" title="ゴールがコントロールラインと別の場所にあるコースの、最後に1回だけ越える線">ゴールの線を足す</button>
+        <button id="delsector" type="button">この線を消す</button>
+        <button id="carhere" type="button" title="車のいまの位置と向きに、選んだ線を置きます（PCのEcoLoggerが本体から読みます。本体がUSB・テザリングでつながっているときだけ）">車のいまの位置を使う</button></div>
+      <p class="note">図を押すと、選んだ線をそこへ置きます（向きは基準の周の走る向き）。周は保存したときに切り直します。「本体へ入れる」はコースの設定に保存してから、PCのEcoLoggerアプリが本体へ入れます（USB・テザリング、つながっていなければLTE）。</p>
       <div class="row"><input id="linename" type="text" maxlength="40" placeholder="版の名前（例：公式の計測線）">
         <button id="saveline" type="button">名前をつけて保存</button>
-        <button id="tologger" type="button" title="この線（コントロールラインとセクターの線）を、ロガーの PC のコースの設定へ書き戻します。書き換える前に変わる所を出します。本体の線はまだ変わりません">ロガーへ渡す…</button>
+        <button id="tologger" type="button" title="この線を、ロガーの PC のコースの設定へ書き戻します。書き換える前に変わる所を出します。本体の線はまだ変わりません">コースの設定に保存…</button>
+        <button id="toputdevice" type="button" class="primary" title="この線をコースの設定に保存して、本体へ入れます（PCのEcoLoggerアプリに頼みます）。入れる前に変わる所を出し、LTEのときと走行中は4桁の数字で確かめます">本体へ入れる…</button>
         <button id="cancelline" type="button">やめる</button></div>
     </div>
     <div id="outedit" class="lineedit" hidden>
@@ -201,6 +207,18 @@
     <span class="grow"></span>
     <button id="nccancel" type="button">やめる</button>
     <button id="ncsave" type="button" class="primary">作る</button>
+  </div>
+</dialog>
+<dialog id="putdlg" class="calcdlg" aria-labelledby="puttitle">
+  <h3 id="puttitle">本体へ入れる</h3>
+  <div id="putbody"></div>
+  <div id="putcoderow" class="row" hidden>確かめの数字 <b id="putcode" style="font-size:20px; letter-spacing:4px"></b>
+    <input id="putinput" type="text" inputmode="numeric" maxlength="4" class="unit" autocomplete="off" aria-label="確かめの数字"></div>
+  <p id="putmsg" class="calcmsg"></p>
+  <div class="row end">
+    <span class="grow"></span>
+    <button id="putcancel" type="button">やめる</button>
+    <button id="putgo" type="button" class="primary">本体へ入れる</button>
   </div>
 </dialog>
 <script src="sync.js"></script>

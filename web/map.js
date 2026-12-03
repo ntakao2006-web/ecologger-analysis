@@ -783,6 +783,8 @@ const CourseMap = (() => {
     if (photo) { g.shadowColor = 'rgba(0, 0, 0, 0.9)'; g.shadowBlur = 3; }
     if (L && L.line) drawLine(g, L.line, w, h, ink, 2.5, 'コントロールライン', L.draft);
     (L && L.sectors || []).forEach((s, i) => drawLine(g, s, w, h, ink2, 2, `S${i + 1}｜S${i + 2}`, L.draft));
+    if (L && L.start) drawLine(g, L.start, w, h, photo ? '#fcd34d' : '#d97706', 2, 'スタート', L.draft);   // スタート／ゴールの線（SP-14-4）
+    if (L && L.goal) drawLine(g, L.goal, w, h, photo ? '#d8b4fe' : '#9333ea', 2, 'ゴール', L.draft);
     // 区間（コーナー）の線（SP-10-13）。細い破線で、札はその線から始まる区間の番号（名前があれば名前も）。直しているときは選んだ線を太く
     (L && L.splits || []).forEach((s, i) => {
       const sel = L.splitSel === i, label = (L.splitLabels && L.splitLabels[i]) || `区${i + 2}`;
@@ -790,7 +792,7 @@ const CourseMap = (() => {
     });
     g.shadowBlur = 0; g.shadowColor = 'transparent';
     if (L && L.selected !== null && L.selected !== undefined) {
-      const sel = L.selected === 0 ? L.line : L.sectors[L.selected - 1];
+      const sel = L.selLine !== undefined ? L.selLine : L.selected === 0 ? L.line : L.sectors[L.selected - 1];
       if (sel) drawLine(g, sel, w, h, css('--accent'), 3.5, null, true);
     }
     // カーソルの位置（車）。印の●と見分けがつくよう、走る向きを指す矢じりを、白黒の縁と薄い光の輪で描く
