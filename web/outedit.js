@@ -23,6 +23,7 @@ const OutlineEditor = (() => {
   const TRACE_REACH_PX = 24;  // なぞる：横へ探す幅（画面の画素。m に直して裏へ送る）
   const TRACE_ATTACH_PX = 30; // なぞる：両端がこの画素の内に同じ縁があれば、そのあいだを置き換える
   const TRACE_MIN_M = 4;
+  const POINTS_DONE_PX = 10;  // 点で直す：最後の点のこの画素の内をもう一度押す（ダブルクリック）と、吸い付かせる
   const TOOLS = {
     move: '縁の点をつかんで動かします。なめらかさの距離の内の点も、離れるほど少しずつ一緒に動きます（0 なら1点だけ）。ゼブラは外側の端をつかむと幅が変わり（なめらかさの距離の内も少しずつ）、両端の四角をつかむと縁に沿って伸び縮みします。つかめない所を引くと図が動きます',
     smooth: '同じ縁の上を2か所押すと、そのあいだの細かいガタガタをならします。カーブの形は残します。同じ所を2回押すと線1本まるごと。ならす幅は「なめらかさ」の半分で、押し直すほどなめらかになります。ゼブラは縁と一緒に動きます',
@@ -32,6 +33,7 @@ const OutlineEditor = (() => {
     zebraAdd: '縁の上を2か所押すと、そのあいだの縁の外側にゼブラを足します（幅・端の細りは下の欄）。ゼブラは縁にくっつき、縁を動かすと一緒に動きます',
     zebraDel: '消したいゼブラを押します',
     board: '押した所に看板（字は下の欄）を置きます。看板を押すと消します',
+    points: '正しい縁の上を順に数か所押し、最後の点をもう一度押す（ダブルクリック）か Enter で、点のあいだを近くの縁（航空写真で路面が切れる所・白線、地図の道路縁）へ吸い付かせ直します。カーブは点を多めに。始めと終わりが同じ縁の近くなら、そのあいだを置き換え（ゼブラも載り直す）、そうでなければ新しい縁として足します。Backspace で最後の点を消し、Esc でやめます',
     kind: '線を押すと、その線の種類を「種類」の欄で選んだもの（コースの縁・ピットロード・その他の舗装）にします。サーキットの舗装の全部（使っていないシケイン・ショートコース・エスケープゾーンも）を1枚に描き、走ったレイアウトはコントロールラインの版で分けます。なぞるで足す線も、この欄の種類になります（ピットロードは破線、その他の舗装は点線で描きます）',
     trace: 'コースの縁をマウスでざっとなぞると、近くの縁（航空写真で路面が切れる所・色が変わる所・白線、地図の道路縁）へ吸い付いた線にします。探す幅は画面の倍率で決まり（寄るほど細かく）、縁が見つからない所はなぞったまま。なぞり始めと終わりが同じ縁の近くなら、そのあいだを置き換え（ゼブラも載り直す）、そうでなければ新しい縁として足します',
   };
@@ -118,7 +120,7 @@ const OutlineEditor = (() => {
     });
     const kerbs = (outline.kerbs || []).map((z) => kerbFrom(z, xy, lines)).filter(Boolean);
     const boards = (outline.boards || []).map((b) => { const [x, y] = toXY(b.lat, b.lon); return { x, y, text: b.text }; });
-    st = { lines, kerbs, boards, undo: [], redo: [], tool: 'move', pend: null, grab: null, hover: null, dirty: false, trace: null, busy: [] };
+    st = { lines, kerbs, boards, undo: [], redo: [], tool: 'move', pend: null, grab: null, hover: null, dirty: false, trace: null, busy: [], picks: null };
   }
 
   function dump(toLatLon) {
@@ -540,23 +542,71 @@ const OutlineEditor = (() => {
     if (!tr || tr.pts.length < 2) return;
     const pts = tr.pts, len = cumLen(pts)[pts.length - 1];
     if (len < TRACE_MIN_M) { if (ui.onTrace) ui.onTrace(`なぞった線が短すぎます（${TRACE_MIN_M} m より長くなぞってください）`, false); return; }
+    snapRun(pts, tr.geo, 'なぞった線');
+  }
+  // 線 pts（m）を裏で縁へ吸い付かせ、図へ入れる（なぞる・点で直すで同じ）。what：知らせの文の「〇〇から動かした量」
+  function snapRun(pts, geo, what) {
     if (!ui.snap) return;
-    const k = tr.geo.k, mine = st, job = { pts };
+    const k = geo.k, mine = st, job = { pts };
     st.busy.push(job);
     if (ui.onTrace) ui.onTrace('吸い付かせています…', true);
     // コースの側は走った線で決める。ピットロード・その他の舗装は走った線と関わらないので「分からない」（どちら向きの境目も見る）
-    const inside = kindOf(ui.lineKind && ui.lineKind()) === 'edge' ? insideOf(pts, tr.geo) : 0;
+    const inside = kindOf(ui.lineKind && ui.lineKind()) === 'edge' ? insideOf(pts, geo) : 0;
     ui.snap(pts, inside, TRACE_REACH_PX / k).then((r) => {
       if (st !== mine) return;              // 直すのをやめた・開き直した
       st.busy = st.busy.filter((j) => j !== job);
       const res = applyTrace(r.pts, TRACE_ATTACH_PX / k);
       const label = { edge: 'コースの縁', pit: 'ピットロード', other: 'その他の舗装' }[kindOf(ui.lineKind && ui.lineKind())];
-      if (ui.onTrace) ui.onTrace(`${res.how === 'replace' ? 'そのあいだの線を置き換えました' : `新しい線（${label}）として足しました`}（縁が見つかった所 ${Math.round(r.found * 100)} %、なぞった線から動かした量 ${r.shift_m.toFixed(1)} m。戻すは Ctrl+Z）`, true);
+      if (ui.onTrace) ui.onTrace(`${res.how === 'replace' ? 'そのあいだの線を置き換えました' : `新しい線（${label}）として足しました`}（縁が見つかった所 ${Math.round(r.found * 100)} %、${what}から動かした量 ${r.shift_m.toFixed(1)} m。戻すは Ctrl+Z）`, true);
     }).catch((e) => {
       if (st !== mine) return;
       st.busy = st.busy.filter((j) => j !== job);
       if (ui.onTrace) ui.onTrace(`吸い付かせられませんでした（${(e && e.message) || e}）`, false);
     });
+  }
+
+  // ---------------------------------------------------------------- 点で直す（2026-12-03、ユーザー「ずれている所は正しい縁を数点指定し直して、判定し直す」）
+  // 押した点を順につないだ折れ線を、なぞった線と同じ細かさの点の並びにして、なぞると同じ吸い付かせ方へ渡す
+  function densify(pts, step) {
+    const out = [pts[0].slice()];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(dist(a, b) / step));
+      for (let j = 1; j <= n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]);
+    }
+    return out;
+  }
+  function pointsTell() {
+    if (!ui.onTrace || !st.picks) return;
+    const n = st.picks.pts.length;
+    ui.onTrace(n < 2 ? '次の点を押します（正しい縁の上を順に）' : `点 ${n} つ。続けて押すか、最後の点をもう一度押す（ダブルクリック）・Enter で吸い付かせます（Backspace で最後の点を消す、Esc でやめる）`, true);
+  }
+  function pointsClick(x, y, geo) {
+    const p = st.picks, near = p && p.pts.length && dist(p.pts[p.pts.length - 1], [x, y]) * geo.k <= POINTS_DONE_PX;
+    if (near && p.pts.length >= 2) { finishPoints(); return; }
+    if (near) return;                          // 1点目の押し直し（ダブルクリック）は数えない
+    if (!p) st.picks = { pts: [[x, y]], geo };
+    else { p.pts.push([x, y]); p.geo = geo; }
+    pointsTell();
+  }
+  // 押した点のあいだを吸い付かせる。点を持っていれば true
+  function finishPoints() {
+    const p = st && st.picks;
+    if (!p) return false;
+    st.picks = null;
+    if (p.pts.length < 2) { if (ui.onTrace) ui.onTrace('点が足りません（2つ以上押してください）', false); return true; }
+    const pts = densify(p.pts, TRACE_STEP_PX / p.geo.k), len = cumLen(pts)[pts.length - 1];
+    if (len < TRACE_MIN_M) { if (ui.onTrace) ui.onTrace(`点のあいだが短すぎます（${TRACE_MIN_M} m より離して押してください）`, false); return true; }
+    snapRun(pts, p.geo, '押した点');
+    return true;
+  }
+  // 最後の点を消す。消したら true
+  function dropPoint() {
+    const p = st && st.picks;
+    if (!p) return false;
+    p.pts.pop();
+    if (!p.pts.length) st.picks = null;
+    if (st.picks) pointsTell(); else if (ui.onTrace) ui.onTrace('点をすべて消しました', true);
+    return true;
   }
 
   // ---------------------------------------------------------------- マウス（map.js から。x・y は m、geo {k 画素/m, nearestTrack}）
@@ -663,6 +713,7 @@ const OutlineEditor = (() => {
   function click(x, y, geo) {
     if (!st) return;
     const tol = tolM(geo), t = st.tool;
+    if (t === 'points') { pointsClick(x, y, geo); return; }
     let done = false;
     if (t === 'smooth' || t === 'straight' || t === 'erase' || t === 'zebraAdd') {
       const kinds = t === 'erase' ? ['line', 'kerb'] : ['line'];
@@ -707,9 +758,9 @@ const OutlineEditor = (() => {
     if (t === 'move') st.hover = pickGrab(x, y, tol);
     else if (t === 'join') st.hover = pickEnd(x, y, tol);
     else if (t === 'zebraDel') st.hover = pickPath(x, y, tol, ['kerb']);
-    else if (t === 'board' || t === 'trace') st.hover = null;
+    else if (t === 'board' || t === 'trace' || t === 'points') { st.hover = null; if (st.picks) st.picks.cursor = [x, y]; }
     else st.hover = pickPath(x, y, tol, t === 'erase' ? ['line', 'kerb'] : ['line']);
-    return st.hover ? (t === 'move' ? 'grab' : 'pointer') : t === 'board' ? 'copy' : t === 'trace' ? 'crosshair' : null;
+    return st.hover ? (t === 'move' ? 'grab' : 'pointer') : t === 'board' ? 'copy' : t === 'trace' || t === 'points' ? 'crosshair' : null;
   }
 
   // 図の上に、点・押した1か所目・拾える所を描く（コース図そのものは map.js が view() から描く）
@@ -737,6 +788,11 @@ const OutlineEditor = (() => {
     };
     for (const j of st.busy) stroke(j.pts, '#3b82f6', [4, 4]);
     if (st.trace) stroke(st.trace.pts, '#3b82f6', []);
+    if (st.picks) {                            // 点で直す：押した点と、そのあいだ・最後の点からカーソルまで
+      stroke(st.picks.pts, '#3b82f6', [6, 4]);
+      if (st.picks.cursor) stroke([st.picks.pts[st.picks.pts.length - 1], st.picks.cursor], 'rgba(59, 130, 246, 0.5)', [2, 4]);
+      for (const pt of st.picks.pts) dot(pt, 4.5, '#3b82f6', dark ? '#111827' : '#ffffff');
+    }
     const H = st.hover && posOf(st.hover);
     if (H) dot(H, 6, 'rgba(59, 130, 246, 0.35)', '#3b82f6');
     const D = st.pend && posOf(st.pend);
@@ -756,7 +812,7 @@ const OutlineEditor = (() => {
     mv(st);
     st.undo = st.undo.map((u) => JSON.stringify(mv(JSON.parse(u))));
     st.redo = st.redo.map((u) => JSON.stringify(mv(JSON.parse(u))));
-    st.pend = null; st.grab = null; st.hover = null; st.trace = null; st.busy = [];
+    st.pend = null; st.grab = null; st.hover = null; st.trace = null; st.busy = []; st.picks = null;
   }
 
   // ピットロードを足す（SP-10-36）：裏が測位から作った線 lines（m の点の並び）を種類 kind で足す。
@@ -786,9 +842,11 @@ const OutlineEditor = (() => {
     canUndo: () => !!(st && st.undo.length),
     canRedo: () => !!(st && st.redo.length),
     // 押しかけの1か所目（まっすぐ・消す・つなぐ…）を取り消す。取り消したら true
-    cancelPending() { if (!st || !st.pend) return false; st.pend = null; return true; },
+    cancelPending() { if (!st || (!st.pend && !st.picks)) return false; st.pend = null; st.picks = null; return true; },
+    // 点で直す：Enter で吸い付かせる・Backspace で最後の点を消す。したら true
+    finishPoints, dropPoint,
     tool: () => st && st.tool,
-    setTool(t) { if (st && TOOLS[t]) { st.tool = t; st.pend = null; st.hover = null; st.trace = null; } },
+    setTool(t) { if (st && TOOLS[t]) { st.tool = t; st.pend = null; st.hover = null; st.trace = null; st.picks = null; } },
     // 試験用：中身の数
     counts: () => st && { lines: st.lines.length, points: st.lines.reduce((a, l) => a + l.pts.length, 0), kerbs: st.kerbs.length, boards: st.boards.length },
   };

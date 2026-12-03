@@ -412,5 +412,75 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(o['noneKeeps'], 2)                               # 足すものが無ければ消さない
 
 
+# 点で直す（2026-12-03）：押した点を順につなぎ、なぞると同じ吸い付き（ui.snap、偽物は TRACE と同じ）へ渡す
+POINTS = TRACE.split('(async () => {')[0] + r'''
+const pick = async (pts, how) => {           // how：'dbl'（最後の点をもう一度押す）か 'enter'
+  E.setTool('points');
+  for (const [x, y] of pts) E.click(x, y, geo);
+  if (how === 'dbl') E.click(...pts[pts.length - 1], geo); else E.finishPoints();
+  await new Promise((r) => setTimeout(r, 0));
+};
+(async () => {
+  E.load({ lines: [ring, open], kerbs: [{ pts: [[30, 0], [40, 0], [50, 0]], ws: [0, 1, 0], side: -1 }], boards: [] }, id, ui);
+  // 輪の下の辺の 1 m 外に3点 → ダブルクリックで、そのあいだが y = 0.5 に置き換わる
+  Y = 0.5;
+  await pick([[20, -1], [40, -1.2], [60, -1]], 'dbl');
+  let L = E.view().lines;
+  out.ring = { closed: L[0].closed, y40: yAt(L[0].pts, 40, 0), y80: yAt(L[0].pts, 80, 0), right: yAt(L[0].pts, 100, 50) };
+  out.kerb = E.view().kerbs[0].pts.map((p) => p[1]);
+  out.call = calls[0];
+  out.msg = msgs[msgs.length - 1][0];
+  // 開いた線に、Enter で
+  Y = 151;
+  await pick([[70, 149], [50, 149], [30, 149]], 'enter');
+  L = E.view().lines;
+  out.open = { y50: yAt(L[1].pts, 50, 150), y80: yAt(L[1].pts, 80, 150), first: L[1].pts[0] };
+  // 1点目のダブルクリックは数えない。Backspace（dropPoint）で1つずつ消す。点が無ければ false
+  E.setTool('points');
+  E.click(0, 300, geo); E.click(0, 300, geo);
+  out.firstDbl = msgs[msgs.length - 1][0].includes('次の点');
+  E.click(30, 300, geo);
+  out.drop = [E.dropPoint(), E.dropPoint(), E.dropPoint()];
+  // 1点だけで Enter：吸い付かせず、知らせる
+  const n0 = calls.length;
+  E.click(0, 300, geo);
+  out.one = { started: E.finishPoints(), called: calls.length !== n0, ok: msgs[msgs.length - 1][1] };
+  // Esc（cancelPending）・道具の切り替えで、押した点を捨てる
+  E.click(0, 300, geo); E.click(30, 300, geo);
+  out.esc = [E.cancelPending(), E.finishPoints()];
+  E.click(0, 300, geo); E.click(30, 300, geo);
+  E.setTool('move');
+  out.switched = E.finishPoints();
+  // 戻す：点で直した2回を戻すと元の形
+  E.undo(); E.undo();
+  out.undo = { y40: yAt(E.view().lines[0].pts, 40, 0), y50: yAt(E.view().lines[1].pts, 50, 150) };
+  out.calls = calls.length;
+  console.log(JSON.stringify(out));
+})();
+'''
+
+
+@unittest.skipUnless(NODE, 'node が無い')
+class PointsTest(unittest.TestCase):
+    def test_points_snap_between_the_clicks(self):
+        r = subprocess.run([NODE, '-e', POINTS, str(JS)], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout)
+        self.assertEqual(o['ring'], {'closed': True, 'y40': [0.5], 'y80': [0], 'right': [50]})
+        self.assertEqual(o['kerb'], [0.5, 0.5, 0.5])                     # ゼブラも載り直す
+        self.assertEqual(o['call']['inside'], 1)
+        self.assertAlmostEqual(o['call']['reach'], 6)                    # なぞると同じ探す幅
+        self.assertGreaterEqual(o['call']['n'], 54)                      # 40 m を 0.75 m（3 画素）より細かく
+        self.assertIn('押した点から動かした量', o['msg'])
+        self.assertEqual(o['open'], {'y50': [151], 'y80': [150], 'first': [0, 150]})
+        self.assertTrue(o['firstDbl'])
+        self.assertEqual(o['drop'], [True, True, False])
+        self.assertEqual(o['one'], {'started': True, 'called': False, 'ok': False})
+        self.assertEqual(o['esc'], [True, False])
+        self.assertFalse(o['switched'])
+        self.assertEqual(o['undo'], {'y40': [0], 'y50': [150]})
+        self.assertEqual(o['calls'], 2)
+
+
 if __name__ == '__main__':
     unittest.main()

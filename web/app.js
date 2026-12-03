@@ -1492,7 +1492,7 @@ function renderOutlineControls() {
   if (!e) return;
   const t = OutlineEditor.tool();
   for (const b of document.querySelectorAll('#outedit [data-tool]')) b.classList.toggle('on', b.dataset.tool === t);
-  $('oehelp').textContent = `${OutlineEditor.TOOLS[t] || ''}　｜　道具は図の上で右ボタンを押したまま引く向きか、1〜9・0 のキーでも切り替わります（9 はなぞる、0 は線の種類）。Ctrl+S 保存・Ctrl+Z 戻す・Ctrl+Y やり直す・Esc 押しかけを取り消す`;
+  $('oehelp').textContent = `${OutlineEditor.TOOLS[t] || ''}　｜　道具は図の上で右ボタンを押したまま引く向きか、1〜9・0・P のキーでも切り替わります（9 はなぞる、P は点で直す、0 は線の種類）。Ctrl+S 保存・Ctrl+Z 戻す・Ctrl+Y やり直す・Esc 押しかけを取り消す`;
   $('oeundo').disabled = !OutlineEditor.canUndo();
   $('oeredo').disabled = !OutlineEditor.canRedo();
   $('oesave').disabled = !OutlineEditor.dirty();
@@ -1587,7 +1587,7 @@ $('oereset').onclick = async () => {
   if (await outlineRequest('reset', { id: s.id })) status('自動で作ったコース図に戻しました', 'ok');
 };
 // ショートカット。Ctrl+S：保存（コース図・線の版・計算チャンネル。画面そのものを保存する窓は出さない）。
-// コース図を直しているとき：Ctrl+Z 戻す、Ctrl+Y・Ctrl+Shift+Z やり直す、1〜8 道具（右ボタンのジェスチャーと同じ順）、9 なぞる、0 線の種類、Esc 押しかけを取り消す。
+// コース図を直しているとき：Ctrl+Z 戻す、Ctrl+Y・Ctrl+Shift+Z やり直す、1〜8 道具（右ボタンのジェスチャーと同じ順）、9 なぞる、P 点で直す（Enter で吸い付かせる・Backspace で最後の点を消す）、0 線の種類、Esc 押しかけを取り消す。
 // 字を打つ欄の中では、Ctrl+S のほかはその欄に任せる
 document.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), t = e.target;
@@ -1611,6 +1611,9 @@ document.addEventListener('keydown', (e) => {
   else if (!ctrl && !e.altKey && /^[1-8]$/.test(e.key)) { e.preventDefault(); setOutlineTool(OutlineEditor.GESTURE[+e.key - 1][0]); }
   else if (!ctrl && !e.altKey && e.key === '9') { e.preventDefault(); setOutlineTool('trace'); }   // なぞる（ジェスチャーの8つの向きには入れていない）
   else if (!ctrl && !e.altKey && e.key === '0') { e.preventDefault(); setOutlineTool('kind'); }    // 線の種類
+  else if (!ctrl && !e.altKey && key === 'p') { e.preventDefault(); setOutlineTool('points'); }   // 点で直す
+  else if (e.key === 'Enter' && OutlineEditor.finishPoints()) { e.preventDefault(); CourseMap.redraw(); }
+  else if (e.key === 'Backspace' && OutlineEditor.dropPoint()) { e.preventDefault(); CourseMap.redraw(); }
   else if (e.key === 'Escape' && OutlineEditor.cancelPending()) CourseMap.redraw();
 });
 // 保存していない直しがあるまま閉じようとしたら聞く
