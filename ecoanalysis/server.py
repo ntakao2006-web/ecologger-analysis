@@ -699,7 +699,8 @@ def summary(sid, it):
         'gnss': None if g is None else {**(m.get('gnss') or {}), 'points': int(len(g['t']))},
         'videos': len(s.videos), 'notes': m.get('notes') or [], 'load_s': it['load_s'],
         'laps': {'app': it['laps'], 'app_reason': it['why'],
-                 'logger': [{k: x.get(k) for k in ('lap', 'start', 'end', 'time_s', 'sectors')} for x in s.laps]},
+                 'logger': [{**{k: x.get(k) for k in ('lap', 'start', 'end', 'time_s', 'sectors')}, **({'split': True} if x.get('split') else {})}
+                            for x in s.laps]},
     }
 
 

@@ -110,6 +110,7 @@ SUGO_20261108_31-33.ecorun/
 | `start`・`end` | 周の始まりと終わりの `t`＝**コントロールラインを越えた時刻**（線の手前と先の測位から、線の上に来た瞬間を補って出す。測位の時刻で） |
 | `time_s` | ロガーが出したタイム（秒）。公式の計測ではない |
 | `sectors` | セクターのタイム（秒）の配列。無ければ空の配列。分からないセクターは `null` |
+| `split` | （あれば `true`）ロガーが1周に数えた周を、書き出す側が線を越えた時刻で分けた周（ロガーが1周の最短より短い通過を捨て、2周以上を1周に数えたとき）。`time_s` は越えた時刻の差でロガーの値ではなく、`sectors` は空。分けた周より後の `lap` はロガーの番号からずれる。どの周を分けたかは `notes` にも書く |
 
 - **続いた周は境目が同じ**：ある周の `end` と次の周の `start` は同じ値。`end − start` は `time_s` と数ms以内で合う。
 - セクターの境目は `start` にセクターのタイムを順に足した時刻。
@@ -141,7 +142,7 @@ SUGO_20261108_31-33.ecorun/
   ほかの項目（1周の最短・ピット・`dash`・`confirm`・`start`・`goal`）はそのまま残し、`notes` の末尾に何を変えたかを1行足す。
   書く前に前のファイルを控え、UTF-8・改行 LF・字下げ1で書く。
 - 解析アプリは、ファイルの無いコース（初めて行くサーキット）の `<id>.json` を作ってもよい（SP-10-47）。中身はロガーのアプリが新しいコースを作るときと同じ項目
-  （`line` は `enabled`・場所・向き・幅・`start`／`goal` は `null`・`sectors` は空・`min_lap_s` 20・`max_lap_s` 3600・ほかは `null`、`dash` の3つは `null`、`confirm.racing_speed_kmh` 60）で、
+  （`line` は `enabled`・場所・向き・幅・`start`／`goal` は `null`・`sectors` は空・`min_lap_s` 5・`max_lap_s` 3600・ほかは `null`、`dash` の3つは `null`、`confirm.racing_speed_kmh` 60）で、
   線の向き・場所は仮。同じ `id` か同じ `name` のファイルがあれば作らない。
 - 置き場は、環境変数 `ECOLOGGER_COURSES` → `%USERPROFILE%\.ecologger\courses_dir.txt` の1行目（ロガーのアプリが解析アプリを開くときに書く）
   → 解析アプリの隣の `EcoLogger\tools\setups\courses\` の順に探す。

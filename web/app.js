@@ -182,6 +182,7 @@ function sessionBlock(s, best) {
     if (vals) for (const c of vals.cols) row.append(c.cell(x));
     const marks = [];
     if (x.gap) marks.push(el('span', { class: 'mark warn', title: '周の中に1秒より長い測位の抜けがある。ベストからは外す' }, '測位の抜け'));
+    if (x.split) marks.push(el('span', { class: 'mark', title: 'ロガーが1周に数えた周を、コースの線を越えた時刻で分けたもの（1周の最短より短い通過をロガーが捨てたため）。タイムはロガーの値ではない' }, '分けた周'));
     if (compareLogger && !x.logger) marks.push(el('span', { class: 'mark', title: 'ロガーはこの周を数えていない' }, 'ロガーに無い'));
     if (compareLogger && x.logger && Math.abs(x.logger.diff_ms) > 5) {
       marks.push(el('span', { class: 'mark warn', title: `ロガーのタイム ${lapTime(x.logger.time_s)}` }, `ロガーと ${x.logger.diff_ms > 0 ? '+' : ''}${x.logger.diff_ms}ms`));

@@ -36,7 +36,7 @@ _lock = threading.Lock()
 
 
 # 新しいコースの線のほかの値（EcoLogger の course_lines.NEW_COURSE_LINE・DEFAULT_RACING_KMH・setups.COURSE_DASH と同じ）
-NEW_LINE = {'min_lap_s': 20.0, 'max_lap_s': 3600.0, 'total_laps': None, 'time_limit_s': None, 'margin_s': None,
+NEW_LINE = {'min_lap_s': 5.0, 'max_lap_s': 3600.0, 'total_laps': None, 'time_limit_s': None, 'margin_s': None,
             'pit_offset_m': None, 'pit_max_kmh': None}
 NEW_WIDTH_M = 30.0
 RACING_KMH = 60

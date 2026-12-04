@@ -62,6 +62,15 @@ class LinesTest(unittest.TestCase):
         self.assertEqual(s['line_names'], [])
         self.assertTrue(all(x['logger'] for x in s['laps']['app']))
 
+    def test_split_mark_passes_to_the_screen(self):
+        # 書き出す側がロガーの周を線で分けた印（split、EcoLogger SP-15-2）は、ロガーの周の一覧にそのまま渡す
+        self.meta['laps'][1]['split'] = True
+        (self.sample / 'session.json').write_text(json.dumps(self.meta, ensure_ascii=False), encoding='utf-8')
+        other = server.Store(Path(self.tmp.name) / 'home2')
+        other.open(self.sample)
+        logger = other.list()[0]['laps']['logger']
+        self.assertEqual([bool(x.get('split')) for x in logger], [i == 1 for i in range(len(logger))])
+
     def test_active_version_applies_when_opening_again(self):
         self.store.set_lines('save', self.course, 'A', shifted_line(self.meta, 40.0), [])
         other = server.Store(self.home)

@@ -275,7 +275,7 @@ class NewCourseTest(unittest.TestCase):
         self.assertTrue(j['ok'], j)
         d = json.loads((self.dir / 'fuji.json').read_text(encoding='utf-8'))
         self.assertEqual({k: d['line'][k] for k in line}, line)
-        self.assertEqual(d['line']['min_lap_s'], 20.0)
+        self.assertEqual(d['line']['min_lap_s'], 5.0)
 
     def test_create_refuses(self):
         cases = [({'id': 'sugo', 'name': '別の名前', 'place': '35, 138'}, 'もうあります'),
