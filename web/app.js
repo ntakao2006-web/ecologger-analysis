@@ -148,6 +148,8 @@ function sessionBlock(s, best) {
     el('div', { class: 'sinfo' },
       `${jstDate(s.t0_utc)}　周 ${laps.length}　測位 ${g ? `${g.points.toLocaleString()}点（${g.rate_hz ?? '?'}Hz・${g.source === 'sd' ? 'SD' : 'ロガーの記録'}）` : 'なし'}　読み込み ${s.load_s}秒`));
   if (state.mode === 'app' && !s.laps.app) block.append(el('p', { class: 'note' }, `コースの線で切れないので、ロガーの数えを出しています（${s.laps.app_reason}）`));
+  const vb = videoButton(s);
+  if (vb) block.append(el('div', { class: 'svideo' }, vb, el('span', { class: 'note' }, ' 動画なしで開いています')));
   if (!laps.length) { block.append(el('p', { class: 'empty' }, '周がありません')); return block; }
   block.append(summaryBar(s));
 
@@ -1710,8 +1712,15 @@ async function closeSession(id) {
   render();
 }
 
-// ロガーの走行（SP-14-5）：EcoLoggerで回収した走行。走った日ごとに、時刻・長さ・コース・周回
+// ロガーの走行（SP-14-5）：EcoLoggerで回収した走行。走った日ごとに、時刻・長さ・コース・周回・動画
+// 動画（SP-10-51）：「動画も」を入れて選ぶか、開いた走行の「動画を入れる」で、EcoLoggerに動画つきで書き出してもらう（<id>_video.ecorun）
 let loggerRuns = [];
+const VIDEO_MB_PER_MIN = 76;      // EcoLoggerの見積もりと同じ（analysis_open.VIDEO_MB_PER_MIN。作手12/5は137分で11 GB）
+const videoGB = (r) => (r.video_minutes || 0) * VIDEO_MB_PER_MIN / 1000;
+const samePath = (a, b) => !!a && !!b && a.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase() === b.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+let loggerRunsSig = '';
+let pendingVideo = null;          // 動画つきの書き出しを待っている走行：{run, old}（old は差し替える、開いている動画なしの走行）
+
 async function loadLoggerRuns() {
   const sel = $('loggerruns');
   let j;
@@ -1723,31 +1732,92 @@ async function loadLoggerRuns() {
   let day = null, group = null;
   for (const r of loggerRuns.filter((x) => (x.minutes || 0) >= 3)) {
     if (r.day !== day) { day = r.day; group = el('optgroup', { label: (day || '').replace(/-/g, '/') }); sel.append(group); }
-    const label = `${t(r.start)}〜${t(r.end)}（${Math.round(r.minutes)}分）${r.course_name ? '・' + r.course_name : ''}${r.laps ? `・${r.laps}周` : ''}${r.ecorun ? '' : '・書き出しがまだ'}`;
+    const video = r.video === 'all' ? '・動画' : r.video === 'part' ? '・動画は一部' : '';
+    const label = `${t(r.start)}〜${t(r.end)}（${Math.round(r.minutes)}分）${r.course_name ? '・' + r.course_name : ''}${r.laps ? `・${r.laps}周` : ''}${video}${r.ecorun || r.ecorun_video ? '' : '・書き出しがまだ'}`;
     group.append(el('option', { value: r.id }, label));
+  }
+  const sig = JSON.stringify(loggerRuns.map((r) => [r.id, r.ecorun, r.ecorun_video, r.video]));
+  if (sig !== loggerRunsSig) { loggerRunsSig = sig; if (state.sessions.length) renderTable(); }    // 周の表の「動画を入れる」を出し直す（変わったときだけ）
+}
+
+// 開いている走行に当たるロガーの走行（動画なしの書き出しか動画つきの書き出しのどちらか）
+function loggerRunOf(s) {
+  return loggerRuns.find((r) => samePath(r.ecorun, s.path) || samePath(r.ecorun_video, s.path)) || null;
+}
+
+// 開いた走行の段に出す「動画を入れる」。動画のある走行を動画なしで開いているときだけ
+function videoButton(s) {
+  if (s.videos) return null;
+  const r = loggerRunOf(s);
+  if (!r || !r.video || r.video === 'none') return null;
+  const ready = !!r.ecorun_video;
+  const busy = pendingVideo && pendingVideo.run === r.id;
+  const b = el('button', { type: 'button', class: 'small', disabled: busy || null,
+    title: ready ? '動画つきの書き出しへ切り替えます（選んでいる周はそのまま）'
+      : `EcoLoggerに動画も入れて書き出してもらい、動画つきに切り替えます（約${videoGB(r).toFixed(1)} GB・数分。選んでいる周はそのまま）`,
+    onclick: () => openLoggerRun(r.id, true, s.id) },
+  busy ? '動画を入れています…' : ready ? '動画つきに切り替える' : `動画を入れる（約${videoGB(r).toFixed(1)} GB）`);
+  return b;
+}
+
+async function openLoggerRun(id, wantVideo = $('runvideo').checked, old = null) {
+  const r = loggerRuns.find((x) => x.id === id);
+  if (!r) return;
+  if (wantVideo && (!r.video || r.video === 'none')) {
+    if (old) return;
+    status('この走行には動画がありません。動画なしで開きます');
+    wantVideo = false;
+  }
+  const have = wantVideo ? r.ecorun_video : r.ecorun;
+  if (have) { await openPath(have); if (old) swapSession(old, have); return; }
+  if (pendingVideo || (state.exporting)) { status('ほかの走行を書き出している途中です。終わってからもう一度選んでください', 'ng'); return; }
+  if (wantVideo) {
+    const gb = videoGB(r);
+    if (gb >= 1 && !confirm(`この走行の動画（${Math.round(r.video_minutes)}分${r.video === 'part' ? '・一部だけ' : ''}）を写して書き出します。\n` +
+      `PCに約${gb.toFixed(1)} GB要り、数分かかります。2回目からはすぐ開きます。\n\n動画も入れて開きますか？`)) return;
+    pendingVideo = { run: id, old };
+    renderTable();
+  }
+  state.exporting = true;
+  status(`EcoLoggerに、この走行を解析用に${wantVideo ? '動画も入れて' : ''}書き出してもらっています（${wantVideo ? '数分' : '数十秒'}。EcoLoggerが開いていなければ起こします）…`);
+  try {
+    let j;
+    try { j = await api('logger/export', { id, video: wantVideo }); } catch (e) { status('裏の処理とつながっていません', 'ng'); return; }
+    if (!j.ok) { status(j.error, 'ng'); return; }
+    const t0 = Date.now();
+    while (Date.now() - t0 < 1800000) {     // 書き出し終わると、EcoLoggerがこのアプリへ渡してくる（開くのは渡されたとき）
+      await new Promise((res) => setTimeout(res, 1500));
+      let k = null;
+      try { const s = await api('logger/export_state', {}); k = s.ok ? s.ecorun : null; } catch (e) { k = null; }
+      if (!k) continue;
+      if (k.running) { status(`EcoLoggerが${wantVideo ? '動画も入れて' : ''}書き出しています…（${Math.round((Date.now() - t0) / 1000)}秒）${k.line ? ' ' + k.line : ''}`); continue; }
+      if (k.run !== id) continue;
+      status(k.ok ? '書き出しました。開いています…' : `書き出せませんでした：${k.error}`, k.ok ? 'ok' : 'ng');
+      if (k.ok && old && k.out) {           // 渡されて開いたら、動画なしの走行と差し替える（watch が開いたあとに）
+        const t1 = Date.now();
+        while (Date.now() - t1 < 30000 && !state.sessions.some((x) => samePath(x.path, k.out))) await new Promise((res) => setTimeout(res, 500));
+        swapSession(old, k.out);
+      }
+      return;
+    }
+  } finally {
+    state.exporting = false;
+    pendingVideo = null;
+    loadLoggerRuns();
   }
 }
 
-async function openLoggerRun(id) {
-  const r = loggerRuns.find((x) => x.id === id);
-  if (!r) return;
-  if (r.ecorun) { openPath(r.ecorun); return; }
-  status('EcoLoggerに、この走行を解析用に書き出してもらっています（数十秒。EcoLoggerが開いていなければ起こします）…');
-  let j;
-  try { j = await api('logger/export', { id, video: false }); } catch (e) { status('裏の処理とつながっていません', 'ng'); return; }
-  if (!j.ok) { status(j.error, 'ng'); return; }
-  const t0 = Date.now();
-  while (Date.now() - t0 < 900000) {     // 書き出し終わると、EcoLoggerがこのアプリへ渡してくる（開くのは渡されたとき）
-    await new Promise((res) => setTimeout(res, 1500));
-    let k = null;
-    try { const s = await api('logger/export_state', {}); k = s.ok ? s.ecorun : null; } catch (e) { k = null; }
-    if (!k) continue;
-    if (k.running) { status(`EcoLoggerが書き出しています…（${Math.round((Date.now() - t0) / 1000)}秒）${k.line ? ' ' + k.line : ''}`); continue; }
-    if (k.run !== id) continue;
-    status(k.ok ? '書き出しました。開いています…' : `書き出せませんでした：${k.error}`, k.ok ? 'ok' : 'ng');
-    loadLoggerRuns();
-    return;
+// 動画なしで開いていた走行 oldId を、同じ走行の動画つきの書き出し path に差し替える。選んでいた周・色はそのまま移す
+function swapSession(oldId, path) {
+  const now = state.sessions.find((x) => samePath(x.path, path));
+  if (!now || now.id === oldId || !state.sessions.some((x) => x.id === oldId)) return;
+  for (const k of [...state.picked]) {
+    if (!k.startsWith(oldId + ':')) continue;
+    const nk = now.id + k.slice(oldId.length);
+    state.picked.add(nk);
+    if (state.colors.has(k)) state.colors.set(nk, state.colors.get(k));
   }
+  closeSession(oldId).then(() => { renderPicked(); status(`動画つきに切り替えました：${now.title}`, 'ok'); });
 }
 
 async function loadRecent() {
@@ -1973,6 +2043,8 @@ $('reportbtn').onclick = () => Report.open();
 $('resume').onclick = resume;
 $('recent').onchange = (e) => { const p = e.target.value; e.target.value = ''; if (p) openPath(p); };
 $('loggerruns').onchange = (e) => { const id = e.target.value; e.target.value = ''; if (id) openLoggerRun(id); };
+try { $('runvideo').checked = localStorage.getItem('runvideo') === '1'; } catch (e) { $('runvideo').checked = false; }
+$('runvideo').onchange = () => { try { localStorage.setItem('runvideo', $('runvideo').checked ? '1' : '0'); } catch (e) { /* 覚えなくてよい */ } };
 setInterval(() => { if (document.activeElement !== $('loggerruns')) loadLoggerRuns(); }, 30000);   // EcoLoggerで回収したら並ぶ
 for (const r of document.querySelectorAll('input[name=mode]')) r.onchange = () => { state.mode = r.value; render(); };
 for (const r of document.querySelectorAll('input[name=lapview]')) {

@@ -14,6 +14,7 @@
     <button id="open" type="button" title="走行のフォルダー（.ecorun）を選んで開きます。選ぶ窓は、前回開いた走行のあるフォルダーから始まります">走行を開く…</button>
   </span>
   <select id="loggerruns" aria-label="ロガーの走行" title="EcoLoggerで回収した走行です。解析用に書き出してあればすぐ開き、無ければEcoLoggerが書き出してから開きます（数十秒）"><option value="">ロガーの走行</option></select>
+  <label class="chk" title="ロガーの走行を、動画も入れて開きます。初めての走行はEcoLoggerが動画を写して書き出すので、走行1時間で約4.6 GB・数分かかります（2回目からはすぐ開きます）。開いたあとで足すときは、周の表の「動画を入れる」"><input type="checkbox" id="runvideo"> 動画も</label>
   <select id="recent" aria-label="最近開いた走行"><option value="">最近開いた走行</option></select>
   <select id="coursepick" aria-label="コースだけ開く" title="走行を開かずに、ロガーのコースの設定のコースを航空写真の上に開きます。初めて走るコースで、走る前にコントロールライン・セクターの線とコース図を用意しておくため。線は「線を直す」→「本体へ入れる…」で本体とロガーの設定へ（保存だけなら「コースの設定に保存…」）、コース図は「コース図を直す」→「保存」で残り、あとでそのコースの走行を開いたときにも出ます。初めて行くコースは、いちばん下の「新しいコースを作る…」で作れます"><option value="">コースだけ開く</option></select>
   <button id="courseclose" type="button" hidden>コースを閉じる</button>
