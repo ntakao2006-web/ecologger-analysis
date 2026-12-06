@@ -39,6 +39,13 @@ const mk = [{ k: 'on', s: 90 }, { k: 'off', s: 160 }, { k: 'min', s: 180 }];
 out.ph = S.phases(grid, pd, bd, mk, 50, 300, 140);        // ボトム 190 m
 out.phTrail = S.phases(grid, pd, bd, mk, 50, 300, 60);    // ボトム 110 m（ブレーキを離す前）
 out.phNone = S.phases(grid, pd, bd, [], 50, 300, null);
+// スティント：走行が変われば分ける。ベスト 60 の倍（120）より遅い周と、前の周から30秒より空いた周で分ける
+const P = (lap, t, start) => ({ lap, time_s: t, start, end: start + t });
+out.st = S.stints([{ id: 'a', laps: [P(1, 200, 0), P(2, 61, 200), P(3, 62, 261), P(4, 300, 323), P(5, 250, 623), P(6, 60, 873),
+                                     P(7, 61, 1000)] },
+                   { id: 'b', laps: [P(9, 63, 0), P(10, 62, 63)] }], 60).map((s) => s.id + ':' + s.laps.map((x) => x.lap).join(','));
+out.stTail = S.stints([{ id: 'a', laps: [P(1, 61, 0), P(2, 62, 61), P(3, 133, 123), P(4, 200, 256)] }], 60).map((s) => s.laps.length);
+out.stNoBest = S.stints([{ id: 'a', laps: [P(1, 200, 0), P(2, 61, 200)] }], null).length;
 console.log(JSON.stringify(out));
 '''
 
@@ -49,6 +56,10 @@ class SummaryTest(unittest.TestCase):
         r = subprocess.run([NODE, '-e', SCRIPT, str(JS)], capture_output=True, text=True, encoding='utf-8', timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
         o = json.loads(r.stdout)
+        # 1周目は遅くても頭（前に速い周が無い）。4・5周目は続けて遅いので、まとめて次の頭。7周目は6周目の終わりから67秒空いた
+        self.assertEqual(o['st'], ['a:1,2,3', 'a:4,5,6', 'a:7', 'b:9,10'])
+        self.assertEqual(o['stNoBest'], 1)
+        self.assertEqual(o['stTail'], [4])          # 終わりの遅い周（ピットに入った周）は前のスティントのまま
         one = o['one']
         self.assertEqual(one['n'], 5)
         self.assertAlmostEqual(one['best'], 110.5)

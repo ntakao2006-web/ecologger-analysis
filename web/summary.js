@@ -8,6 +8,10 @@ const RunSummary = (() => {
   const VERDICT = [[0.5, 'good', '上出来'], [1.0, 'ok', 'まあまあ'], [2.0, 'warn', '安定が最優先'], [Infinity, 'bad', 'わけを探す']];
   const SLOW_X = 1.3;            // 上位の周の平均に入れない遅さ（ベストのこの倍より遅い周＝ピットに入った・止まった周）
   const BIG_GAP_S = 1.0;          // ベストと理論ベストの差がこれを超えたら、詰まりか走りのばらつきかを考える（同じ資料）
+  // スティント（SP-10-52）：ピットで止まるまで続けて走った周のまとまり。走行（ロガーの記録）が変われば分け、
+  // 1つの走行の中では、ベストのこの倍より遅い周（ピットに入って止まった周）か、前の周の終わりからこれより空いて始まった周で分ける
+  const STINT_X = 2.0;
+  const STINT_PAUSE_S = 30;
 
   function has(v) { return v !== null && v !== undefined && isFinite(v); }
 
@@ -107,8 +111,31 @@ const RunSummary = (() => {
     return [[head, b1], [b1, b2], [b2, end]].map(([a, z]) => ({ a, z, lost: z - a < 1 ? null : lost(a, z) }));
   }
 
+  // runs：[{id, laps}]（走った順。laps も走った順で {lap, time_s, start?, end?}）、best：そのコースのベスト（無ければ null）。
+  // 返す値：[{id, laps}]（走った順）。止まった周は次のスティントの頭に入れる（ピットを出た周とみなす）。
+  // 遅い周が続いたら、まとめて次のスティントの頭にする（遅い周だけのスティントは作らない）。
+  // 走行の終わりの遅い周（あとに速い周が無い＝ピットに入って終わった周）は、前のスティントの終わりに入れる
+  function stints(runs, best) {
+    const out = [];
+    const slow = (x) => has(best) && has(x.time_s) && x.time_s > best * STINT_X;
+    for (const r of runs) {
+      const mine = [];
+      let cur = null, prev = null, pausedAt = null;
+      for (const x of r.laps || []) {
+        const paused = prev && has(prev.end) && has(x.start) && x.start - prev.end > STINT_PAUSE_S;
+        if (!cur || paused || (slow(x) && cur.laps.some((y) => !slow(y)))) { cur = { id: r.id, laps: [] }; mine.push(cur); if (paused) pausedAt = cur; }
+        cur.laps.push(x);
+        prev = x;
+      }
+      const last = mine[mine.length - 1];
+      if (mine.length > 1 && last !== pausedAt && last.laps.every(slow)) mine[mine.length - 2].laps.push(...mine.pop().laps);
+      out.push(...mine);
+    }
+    return out;
+  }
+
   return {
-    VERDICT, BIG_GAP_S, SLOW_X, opportunities, phases,
+    VERDICT, BIG_GAP_S, SLOW_X, STINT_X, STINT_PAUSE_S, opportunities, phases, stints,
     // runs：[{laps: [{time_s, gap?, splits?, sectors?}], rolling: {time_s} | null}]（まとめに使う走行）
     // 返す値：{n（使った周）, best, theory, theoryKind 'splits'|'sectors'|null, rolling, gapToTheory, top3, top5, verdict, bigGap}
     of(runs) {

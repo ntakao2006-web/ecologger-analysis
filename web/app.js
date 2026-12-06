@@ -3,7 +3,7 @@
 
 const state = { sessions: [], mode: 'app', picked: new Set(), xaxis: 'dist', x: 'dist', channels: null, ref: '', colors: new Map(), req: 0,
                 overlay: null, refSession: null, draft: null, outedit: null, formulas: [], help: null, editing: null, rev: null, notice: 0,
-                shiftSid: null, shiftWant: null, sumScope: 'run', oppPartner: 'best', oppMap: true };
+                shiftSid: null, shiftWant: null, sumScope: 'all', oppPartner: 'best', oppMap: true };
 const MAX_PICK = 8;            // 線の色の数（見分けのつく色は8つまで）
 const SEC_LAPS = 4;            // 区間の表に並べる周の数
 const SLOW_PCT = 5;            // 平均の周で外す遅さ（裏の sections.SLOW_RATIO と同じ）
@@ -122,6 +122,29 @@ function render() {
   renderPicked();
 }
 
+// 周の一覧（SP-10-52）：開いている走行の周を、コースごとに1つの表にまとめる（MoTeC i2 の周の一覧のように、別の日の走行も同じ表へ）。
+// 並べ方は走った順（上が古い・下が新しい）か速い順。「スティント」を入れると、スティント（web/summary.js の stints）ごとに
+// 見出しの行を入れ、その中で並べる（見出しを押すと畳む）。周の番号は走行のまま（ロガーの通し番号。グラフの凡例と同じ）
+state.lapSort = 'time'; state.lapStint = true; state.stintFold = new Set();
+try {
+  if (localStorage.getItem('lapsort') === 'fast') state.lapSort = 'fast';
+  if (localStorage.getItem('lapstint') === '0') state.lapStint = false;
+} catch (e) { /* 覚えていなくてよい */ }
+
+const shortWhen = (iso) => jstDate(iso).slice(5).replace('-', '/');      // 「12/05 12:19」
+
+// コースごとの走行（走った順）。コースの分からない走行は1つずつ
+function courseGroups() {
+  const m = new Map();
+  for (const s of state.sessions) {
+    const k = s.course || s.id;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(s);
+  }
+  for (const list of m.values()) list.sort((a, b) => Date.parse(a.t0_utc) - Date.parse(b.t0_utc));
+  return [...m.entries()].map(([key, sessions]) => ({ key, sessions }));
+}
+
 // 周の表だけを描き直す（グラフ・地図は取り直さない）
 function renderTable() {
   const box = $('sessions');
@@ -132,77 +155,164 @@ function renderTable() {
       : '「走行を開く…」で、走行のフォルダー（名前が .ecorun で終わるもの）を選びます。別の日の走行も続けて開けます。'));
   } else {
     const best = bests();
-    for (const s of state.sessions) box.append(sessionBlock(s, best[s.course || s.id]));
+    const groups = courseGroups();
+    for (const g of groups) box.append(groupBlock(g, best[g.key], groups.length > 1));
+  }
+  paintSwatches();
+}
+
+// 選んでいる周の行の左端に、グラフの線の色を付ける
+function paintSwatches() {
+  for (const tr of $('sessions').querySelectorAll('tr[data-key]')) {
+    const k = tr.dataset.key, on = state.picked.has(k) && state.colors.has(k);
+    tr.firstChild.style.boxShadow = on ? `inset 3px 0 0 ${colorFor(k)}` : '';
   }
 }
 
-function sessionBlock(s, best) {
+function groupBlock(g, best, named) {
+  const block = el('div', { class: 'session' });
+  const first = g.sessions[0];
+  if (named && first.course) block.append(el('div', { class: 'gname' }, first.course));
+  for (const s of g.sessions) block.append(runRow(s));
+  const items = g.sessions.flatMap((s) => lapsOf(s).map((x) => ({ s, x })));
+  if (!items.length) return block;
+  block.append(summaryBar(g));
+  block.append(lapTable(g, best, items));
+  const usingApp = state.mode === 'app' && g.sessions.some((s) => s.laps.app);
+  const withStats = g.sessions.find((s) => s.stats);
+  if (withStats) { const t = theoryLine(withStats, usingApp); if (t) block.append(t); }
+  return block;
+}
+
+// 開いている走行の1行：日時・名前・周の数・閉じる。押すと測位・覚え書きなどを出す
+function runRow(s) {
   const laps = lapsOf(s);
   const usingApp = state.mode === 'app' && !!s.laps.app;
-  const compareLogger = usingApp && !s.line_name;     // 線の版を使っているときは、ロガーと線が違うので比べない
+  const compareLogger = usingApp && !s.line_name;
   const g = s.gnss;
-  const block = el('div', { class: 'session' },
-    el('div', { class: 'shead' },
-      el('div', { class: 'stitle', title: s.path }, s.title),
-      el('button', { type: 'button', class: 'x', title: 'この走行を閉じる', 'aria-label': 'この走行を閉じる', onclick: () => closeSession(s.id) }, '×')),
+  const close = el('button', { type: 'button', class: 'x', title: 'この走行を閉じる', 'aria-label': 'この走行を閉じる' }, '×');
+  close.onclick = (e) => { e.preventDefault(); closeSession(s.id); };
+  const det = el('details', { class: 'srun' },
+    el('summary', { class: 'shead', title: s.path },
+      el('span', { class: 'swhen' }, shortWhen(s.t0_utc)),
+      el('span', { class: 'stitle' }, s.title),
+      el('span', { class: 'scount' }, `${laps.length}周`), close),
     el('div', { class: 'sinfo' },
       `${jstDate(s.t0_utc)}　周 ${laps.length}　測位 ${g ? `${g.points.toLocaleString()}点（${g.rate_hz ?? '?'}Hz・${g.source === 'sd' ? 'SD' : 'ロガーの記録'}）` : 'なし'}　読み込み ${s.load_s}秒`));
-  if (state.mode === 'app' && !s.laps.app) block.append(el('p', { class: 'note' }, `コースの線で切れないので、ロガーの数えを出しています（${s.laps.app_reason}）`));
-  const vb = videoButton(s);
-  if (vb) block.append(el('div', { class: 'svideo' }, vb, el('span', { class: 'note' }, ' 動画なしで開いています')));
-  if (!laps.length) { block.append(el('p', { class: 'empty' }, '周がありません')); return block; }
-  block.append(summaryBar(s));
-
-  const vals = state.lapView === 'val' ? lapValues(s, laps) : null;
-  const nsec = vals ? 0 : Math.max(0, ...laps.map((x) => (x.sectors || []).length));
-  const head = el('tr', {}, el('th', {}, ''), el('th', {}, '周'), el('th', {}, 'タイム'), el('th', { title: 'ベスト（同じコースの開いている走行の中で、測位の抜けた周を除く）との差' }, '差'));
-  for (let i = 0; i < nsec; i++) head.append(el('th', {}, 'S' + (i + 1)));
-  if (vals) for (const c of vals.cols) head.append(c.th);
-  head.append(el('th', {}, ''));
-  const body = el('tbody');
-  for (const x of laps) {
-    const key = `${s.id}:${x.lap}`;
-    const cb = el('input', { type: 'checkbox', 'aria-label': `${x.lap}周目を選ぶ` });
-    cb.checked = state.picked.has(key);
-    cb.onchange = () => {
-      if (cb.checked && state.picked.size >= MAX_PICK) { cb.checked = false; status(`重ねられるのは${MAX_PICK}周までです`, 'ng'); return; }
-      if (cb.checked) state.picked.add(key); else { state.picked.delete(key); state.colors.delete(key); }
-      renderPicked();
-    };
-    const isBest = best && !x.gap && Math.abs(x.time_s - best.lap) < 0.0005;
-    const row = el('tr', { class: isBest ? 'best' : '' },
-      el('td', {}, cb),
-      el('td', { class: 'num' }, String(x.lap)),
-      el('td', { class: 'num time' }, lapTime(x.time_s)),
-      el('td', { class: 'num diff' }, best ? gap(x.time_s - best.lap) : ''));
-    for (let i = 0; i < nsec; i++) {
-      const v = (x.sectors || [])[i];
-      const has = v !== null && v !== undefined;
-      const sb = best && has && !x.gap && Math.abs(v - (best.sectors[i] ?? Infinity)) < 0.0005;
-      row.append(el('td', { class: 'num sec' + (sb ? ' sbest' : '') }, has ? v.toFixed(3) : '—'));
-    }
-    if (vals) for (const c of vals.cols) row.append(c.cell(x));
-    const marks = [];
-    if (x.gap) marks.push(el('span', { class: 'mark warn', title: '周の中に1秒より長い測位の抜けがある。ベストからは外す' }, '測位の抜け'));
-    if (x.split) marks.push(el('span', { class: 'mark', title: 'ロガーが1周に数えた周を、コースの線を越えた時刻で分けたもの（1周の最短より短い通過をロガーが捨てたため）。タイムはロガーの値ではない' }, '分けた周'));
-    if (compareLogger && !x.logger) marks.push(el('span', { class: 'mark', title: 'ロガーはこの周を数えていない' }, 'ロガーに無い'));
-    if (compareLogger && x.logger && Math.abs(x.logger.diff_ms) > 5) {
-      marks.push(el('span', { class: 'mark warn', title: `ロガーのタイム ${lapTime(x.logger.time_s)}` }, `ロガーと ${x.logger.diff_ms > 0 ? '+' : ''}${x.logger.diff_ms}ms`));
-    }
-    row.append(el('td', { class: 'marks' }, ...marks));
-    body.append(row);
-  }
-  block.append(el('div', { class: 'tablewrap' }, el('table', { class: 'laptable' }, el('thead', {}, head), body)));
-  if (vals && vals.note) block.append(el('p', { class: 'note' }, vals.note));
-  if (usingApp || nsec) { const t = theoryLine(s, usingApp); if (t) block.append(t); }
-  if (usingApp && s.line_name) block.append(el('p', { class: 'note' }, `線の版「${s.line_name}」で切っています（ロガーとは線が違うので、ロガーのタイムとは比べません）`));
+  if (usingApp && s.line_name) det.append(el('p', { class: 'note' }, `線の版「${s.line_name}」で切っています（ロガーとは線が違うので、ロガーのタイムとは比べません）`));
   if (compareLogger) {
     const matched = new Set(laps.filter((x) => x.logger).map((x) => x.logger.lap));
     const only = s.laps.logger.filter((x) => !matched.has(x.lap)).map((x) => x.lap);
-    if (only.length) block.append(el('p', { class: 'note' }, `ロガーの数えにだけある周：${only.join('、')}（コースの線では切れなかった）`));
+    if (only.length) det.append(el('p', { class: 'note' }, `ロガーの数えにだけある周：${only.join('、')}（コースの線では切れなかった）`));
   }
-  if (s.notes.length) block.append(el('details', { class: 'notes' }, el('summary', {}, '覚え書き'), ...s.notes.map((n) => el('p', {}, n))));
-  return block;
+  for (const n of s.notes) det.append(el('p', { class: 'note' }, n));
+  const box = el('div', { class: 'run' }, det);
+  if (state.mode === 'app' && !s.laps.app) box.append(el('p', { class: 'note' }, `コースの線で切れないので、ロガーの数えを出しています（${s.laps.app_reason}）`));
+  const vb = videoButton(s);
+  if (vb) box.append(el('div', { class: 'svideo' }, vb, el('span', { class: 'note' }, ' 動画なしで開いています')));
+  if (!laps.length) box.append(el('p', { class: 'note' }, '周がありません'));
+  return box;
+}
+
+function lapTable(g, best, items) {
+  const multi = g.sessions.length > 1;
+  const stintOn = state.lapStint;
+  const runCol = multi && !stintOn;
+  const vals = state.lapView === 'val' ? lapValues(g.sessions, items) : null;
+  const nsec = vals ? 0 : Math.max(0, ...items.map((it) => (it.x.sectors || []).length));
+  const head = el('tr', {}, el('th', {}, ''), el('th', {}, '周'));
+  if (runCol) head.append(el('th', { class: 'run', title: '走り出した日時' }, '走行'));
+  head.append(el('th', {}, 'タイム'), el('th', { title: 'ベスト（同じコースの開いている走行の中で、測位の抜けた周を除く）との差' }, '差'));
+  for (let i = 0; i < nsec; i++) head.append(el('th', {}, 'S' + (i + 1)));
+  if (vals) for (const c of vals.cols) head.append(c.th);
+  head.append(el('th', {}, ''));
+  const ncol = head.children.length;
+
+  const bySid = new Map(g.sessions.map((s) => [s.id, s]));
+  const parts = stintOn
+    ? RunSummary.stints(g.sessions.map((s) => ({ id: s.id, laps: lapsOf(s) })), best ? best.lap : null)
+      .map((st) => ({ st, items: st.laps.map((x) => ({ s: bySid.get(st.id), x })) }))
+    : [{ st: null, items }];
+  const fast = (a, b) => (!!a.x.gap - !!b.x.gap) || (a.x.time_s - b.x.time_s);    // 測位の抜けた周は後ろへ
+  const multiDay = new Set(g.sessions.map((s) => jstDate(s.t0_utc).slice(0, 10))).size > 1;
+  const body = el('tbody');
+  parts.forEach((p, k) => {
+    const rows = state.lapSort === 'fast' ? p.items.slice().sort(fast) : p.items;
+    if (p.st) {
+      const fold = `${p.st.id}:${p.st.laps[0].lap}`;
+      const closed = state.stintFold.has(fold);
+      body.append(stintHead(p, k + 1, ncol, closed, multiDay, () => {
+        if (closed) state.stintFold.delete(fold); else state.stintFold.add(fold);
+        renderTable();
+      }));
+      if (closed) return;
+    }
+    for (const it of rows) body.append(lapRow(it, best, nsec, vals, runCol));
+  });
+  const wrap = el('div', { class: 'tablewrap' }, el('table', { class: 'laptable' }, el('thead', {}, head), body));
+  if (vals && vals.note) return el('div', {}, wrap, el('p', { class: 'note' }, vals.note));
+  return wrap;
+}
+
+// スティントの見出しの行：番号・走り出した時刻・周の範囲・ベスト・上位3周の平均と幅
+function stintHead(p, n, ncol, closed, multiDay, toggle) {
+  const s = p.items[0].s, laps = p.st.laps;
+  const t0 = Date.parse(s.t0_utc) + (Number.isFinite(laps[0].start) ? laps[0].start * 1000 : 0);
+  const when = jstDate(new Date(t0).toISOString());
+  const r = RunSummary.of([{ laps, rolling: null }]);
+  const picked = p.items.filter((it) => state.picked.has(`${s.id}:${it.x.lap}`)).length;
+  const span = laps.length > 1 ? `${laps[0].lap}〜${laps[laps.length - 1].lap}周（${laps.length}周）` : `${laps[0].lap}周（1周）`;
+  // 中身は .sbox に入れる（表の幅を広げず、周の列の幅の中で折り返す）
+  const box = el('div', { class: 'sbox' },
+    el('span', { class: 'fold' }, closed ? '▸' : '▾'), el('b', {}, `スティント${n}`), ' ',
+    el('span', { class: 'swhen' }, multiDay ? when.slice(5).replace('-', '/') : when.slice(11)), '〜　', span);
+  const td = el('td', { colspan: String(ncol) }, box);
+  if (r.n) box.append('　ベスト ', el('b', {}, lapTime(r.best)));
+  if (r.top3) {
+    box.append('　上位3周 平均 ', el('b', {}, lapTime(r.top3.mean)), el('span', { class: 'diff' }, ` 幅 ${r.top3.range.toFixed(3)}`));
+    if (r.verdict) box.append(el('span', { class: `verdict ${r.verdict.cls}` }, r.verdict.text));
+  }
+  if (closed && picked) box.append(el('span', { class: 'diff' }, `　（${picked}周を選んでいます）`));
+  const tr = el('tr', { class: 'stint', title: `スティント：ピットで止まるまで続けて走った周。走行が変わるか、ベストの${RunSummary.STINT_X}倍より遅い周（止まった周）か、` +
+    `前の周から${RunSummary.STINT_PAUSE_S}秒より空いた周で分けます（止まった周は次のスティントの頭）。押すと畳みます` }, td);
+  tr.onclick = toggle;
+  return tr;
+}
+
+function lapRow({ s, x }, best, nsec, vals, runCol) {
+  const usingApp = state.mode === 'app' && !!s.laps.app;
+  const compareLogger = usingApp && !s.line_name;     // 線の版を使っているときは、ロガーと線が違うので比べない
+  const key = `${s.id}:${x.lap}`;
+  const cb = el('input', { type: 'checkbox', 'aria-label': `${shortWhen(s.t0_utc)} の ${x.lap}周目を選ぶ` });
+  cb.checked = state.picked.has(key);
+  cb.onchange = () => {
+    if (cb.checked && state.picked.size >= MAX_PICK) { cb.checked = false; status(`重ねられるのは${MAX_PICK}周までです`, 'ng'); return; }
+    if (cb.checked) state.picked.add(key); else { state.picked.delete(key); state.colors.delete(key); }
+    Promise.resolve(renderPicked()).then(paintSwatches);
+  };
+  const isBest = best && !x.gap && Math.abs(x.time_s - best.lap) < 0.0005;
+  const row = el('tr', { class: isBest ? 'best' : '', 'data-key': key },
+    el('td', {}, cb),
+    el('td', { class: 'num' }, String(x.lap)));
+  if (runCol) row.append(el('td', { class: 'run', title: s.title }, shortWhen(s.t0_utc)));
+  row.append(el('td', { class: 'num time' }, lapTime(x.time_s)),
+    el('td', { class: 'num diff' }, best ? gap(x.time_s - best.lap) : ''));
+  for (let i = 0; i < nsec; i++) {
+    const v = (x.sectors || [])[i];
+    const has = v !== null && v !== undefined;
+    const sb = best && has && !x.gap && Math.abs(v - (best.sectors[i] ?? Infinity)) < 0.0005;
+    row.append(el('td', { class: 'num sec' + (sb ? ' sbest' : '') }, has ? v.toFixed(3) : '—'));
+  }
+  if (vals) for (const c of vals.cols) row.append(c.cell({ s, x }));
+  const marks = [];
+  if (x.gap) marks.push(el('span', { class: 'mark warn', title: '周の中に1秒より長い測位の抜けがある。ベストからは外す' }, '測位の抜け'));
+  if (x.split) marks.push(el('span', { class: 'mark', title: 'ロガーが1周に数えた周を、コースの線を越えた時刻で分けたもの（1周の最短より短い通過をロガーが捨てたため）。タイムはロガーの値ではない' }, '分けた周'));
+  if (compareLogger && !x.logger) marks.push(el('span', { class: 'mark', title: 'ロガーはこの周を数えていない' }, 'ロガーに無い'));
+  if (compareLogger && x.logger && Math.abs(x.logger.diff_ms) > 5) {
+    marks.push(el('span', { class: 'mark warn', title: `ロガーのタイム ${lapTime(x.logger.time_s)}` }, `ロガーと ${x.logger.diff_ms > 0 ? '+' : ''}${x.logger.diff_ms}ms`));
+  }
+  row.append(el('td', { class: 'marks' }, ...marks));
+  return row;
 }
 
 // ---------------------------------------------------------------- 周の表の「値」（SP-10-39・仕様 3-2・6-4）
@@ -218,26 +328,34 @@ function fmtVal(v) {
   return /^-0(\.0+)?$/.test(t) ? t.slice(1) : t;     // 「-0.00」とは出さない
 }
 
-function lapValues(s, laps) {
-  const have = new Map(s.channels.map((c) => [c.name, c]));
+// sessions：一覧にまとめた走行、items：[{s, x}]（一覧に並べる周）。色は一覧の周の全部で比べる
+function lapValues(sessions, items) {
+  const have = new Map();
+  for (const s of sessions) for (const c of s.channels) if (!have.has(c.name)) have.set(c.name, c);
   for (const f of state.formulas) if (!have.has(f.name)) have.set(f.name, { name: f.name, label: f.name, unit: f.unit, calc: true, expr: f.expr });
   // グラフのチャンネルをまだ選んでいなければ、グラフと同じ既定の分
   const chans = state.channels === null ? DEFAULT_CHANNELS.filter((n) => have.has(n)).slice(0, 3) : state.channels.filter((n) => have.has(n));
   if (!chans.length) return { cols: [], note: 'グラフに出すチャンネル（グラフの枠の「チャンネル」）を選ぶと、その周ごとの値がここに並びます' };
-  const sig = chans.map((n) => { const m = have.get(n); return m.calc ? `${n}=${m.expr}` : n; }).join('');
-  const key = `${s.id}|${state.mode}|${state.rev}|${sig}`;
-  const got = state.lapStats.get(key);
-  if (!got) fetchLapStats(key, s.id, chans);
+  const sig = chans.map((n) => { const m = have.get(n); return m.calc ? `${n}=${m.expr}` : n; }).join('');
+  const got = new Map();      // 走行の id → 裏の答え
+  let waiting = false;
+  for (const s of sessions) {
+    const own = chans.filter((n) => have.get(n).calc || s.channels.some((c) => c.name === n));    // その走行に無いチャンネルは頼まない
+    if (!own.length) { got.set(s.id, { laps: {}, errors: {} }); continue; }
+    const key = `${s.id}|${state.mode}|${state.rev}|${sig}`;
+    const v = state.lapStats.get(key);
+    if (v) got.set(s.id, v); else { waiting = true; fetchLapStats(key, s.id, own); }
+  }
   const k = state.lapStat;
   // 色を付ける周：抜けが無く、遅すぎない
-  const times = laps.filter((x) => !x.gap).map((x) => x.time_s).sort((a, b) => a - b);
+  const times = items.filter((it) => !it.x.gap).map((it) => it.x.time_s).sort((a, b) => a - b);
   const med = times.length ? times[Math.floor((times.length - 1) / 2)] : null;
-  const fair = (x) => !x.gap && med !== null && x.time_s <= med * (1 + VAL_SLOW_PCT / 100);
+  const fair = (it) => !it.x.gap && med !== null && it.x.time_s <= med * (1 + VAL_SLOW_PCT / 100);
   const cols = chans.map((n) => {
     const m = have.get(n), dir = statDir(n);
-    const raw = (x) => (got && got.laps[String(x.lap)] && got.laps[String(x.lap)][n]) || null;
-    const val = (x) => { const r = raw(x); return r ? r[k] : null; };
-    const rows = got ? laps.filter(fair).map(raw).filter(Boolean) : [];
+    const raw = (it) => { const r = got.get(it.s.id); return (r && r.laps[String(it.x.lap)] && r.laps[String(it.x.lap)][n]) || null; };
+    const val = (it) => { const r = raw(it); return r ? r[k] : null; };
+    const rows = waiting ? [] : items.filter(fair).map(raw).filter(Boolean);
     const pool = rows.map((r) => r[k]);
     const hi = pool.length > 1 ? Math.max(...pool) : null, lo = pool.length > 1 ? Math.min(...pool) : null;
     const span = rows.length ? Math.max(...rows.map((r) => r[0])) - Math.min(...rows.map((r) => r[1])) : 0;
@@ -252,19 +370,22 @@ function lapValues(s, laps) {
       try { localStorage.setItem('statdir', JSON.stringify(state.statDir)); } catch (e) { /* 覚えなくてよい */ }
       renderTable();
     };
-    const cell = (x) => {
-      if (!got) return el('td', { class: 'num val' }, '…');
-      const v = val(x);
+    const cell = (it) => {
+      if (!got.has(it.s.id)) return el('td', { class: 'num val' }, '…');
+      const v = val(it);
       if (v === null) return el('td', { class: 'num val' }, '—');
-      const on = !flat && fair(x);
+      const on = !flat && fair(it);
       const cls = on && v === good ? ' faster' : on && v === bad ? ' slower' : '';
       return el('td', { class: 'num val' + cls }, fmtVal(v));
     };
     return { th, cell };
   });
-  let note = null;
-  if (got && Object.keys(got.errors).length) note = Object.entries(got.errors).map(([n, e]) => `${n}：${e}`).join('　');
-  else if (got && got.fail) note = got.fail;
+  const errs = new Map(), fails = new Set();
+  for (const r of got.values()) {
+    for (const [n, e] of Object.entries(r.errors || {})) if (!errs.has(n)) errs.set(n, e);
+    if (r.fail) fails.add(r.fail);
+  }
+  const note = errs.size ? [...errs].map(([n, e]) => `${n}：${e}`).join('　') : fails.size ? [...fails].join('　') : null;
   return { cols, note };
 }
 
@@ -288,19 +409,23 @@ function renderLapView() {
 }
 
 // ---------------------------------------------------------------- 走行のまとめ（SP-10-40・仕様 3-7）
-// 周の表の上に1段：ベスト・理論ベスト・連続ベスト・ベストと理論ベストの差・上位3周と5周の平均と幅（計算は web/summary.js）。
-// 使う周は、ふだんはこの走行だけ。同じコースの走行をほかにも開いていれば「同じコースの全部」に切り替えられる
-function summaryBar(s) {
-  const same = s.course ? state.sessions.filter((x) => x.course === s.course) : [s];
-  const all = state.sumScope === 'course' && same.length > 1;
-  const runs = (all ? same : [s]).map((x) => ({ laps: lapsOf(x), rolling: state.mode === 'app' && x.laps.app ? x.rolling : null }));
+// 周の一覧の上に1段：ベスト・理論ベスト・連続ベスト・ベストと理論ベストの差・上位3周と5周の平均と幅（計算は web/summary.js）。
+// 使う周は、ふだんは一覧にまとめた走行の全部（SP-10-52）。走行を1つに絞れる（スティントごとの数は一覧の見出しの行に出す）
+function scopeRuns(same) {
+  const one = same.length > 1 && state.sumScope !== 'all' ? same.find((x) => x.id === state.sumScope) : null;
+  return one ? [one] : same;
+}
+function summaryBar(g) {      // g：周の一覧の1つ（{sessions}）か、走行（報告書から。その走行のコースの一覧にする）
+  const same = g.sessions || (courseGroups().find((x) => x.sessions.includes(g)) || { sessions: [g] }).sessions;
+  const use = scopeRuns(same);
+  const runs = use.map((x) => ({ laps: lapsOf(x), rolling: state.mode === 'app' && x.laps.app ? x.rolling : null }));
   const r = RunSummary.of(runs);
   const box = el('div', { class: 'runsum' });
   if (same.length > 1) {
-    const sel = el('select', { title: 'まとめに使う周。タイヤやコースの状態が違う日の周と比べると届かない数になるので、ふだんはこの走行だけ' },
-      el('option', { value: 'run' }, 'この走行'), el('option', { value: 'course' }, `同じコースの${same.length}走行`));
-    sel.value = all ? 'course' : 'run';
-    sel.onchange = () => { state.sumScope = sel.value; renderTable(); };
+    const sel = el('select', { title: 'まとめと伸びしろに使う周。タイヤやコースの状態が違う日の周と比べると届かない数になるので、そのときは走行を1つに絞ります' },
+      el('option', { value: 'all' }, `開いた${same.length}走行の全部`), ...same.map((x) => el('option', { value: x.id }, `${shortWhen(x.t0_utc)} の走行`)));
+    sel.value = use.length === 1 ? use[0].id : 'all';
+    sel.onchange = () => { state.sumScope = sel.value; renderTable(); renderSections(); };
     box.append(sel);
   }
   if (!r.n) { box.append(el('span', { class: 'note' }, 'まとめに使える周がありません（測位の抜けた周は使いません）')); return box; }
@@ -442,8 +567,9 @@ function renderSections() {
 // 使う周は走行のまとめと同じ（この走行か、同じコースの全部）
 function oppBlock(s, n) {
   const same = s.course ? state.sessions.filter((x) => x.course === s.course) : [s];
-  const all = state.sumScope === 'course' && same.length > 1;
-  const runs = (all ? same : [s]).map((x) => ({ id: x.id, laps: lapsOf(x) }));
+  const use = scopeRuns(same);
+  const all = use.length > 1;
+  const runs = use.map((x) => ({ id: x.id, laps: lapsOf(x) }));
   const o = RunSummary.opportunities(runs, state.oppPartner);
   const wrap = el('div', { class: 'opps' });
   const sel = el('select', { title: 'ベストの周：ベストを縮めたいとき（ベストの周がどの区間で、ほかの周のその区間のベストより遅いか）。平均の周：安定させたいとき（区間ごとの平均。中央値より5%以上遅い周はその区間だけ外す）' },
@@ -455,7 +581,7 @@ function oppBlock(s, n) {
   onMap.onchange = () => { state.oppMap = onMap.checked; renderSections(); };
   wrap.append(el('div', { class: 'opphead' }, el('b', {}, '伸びしろ'), ' 比べる相手 ', sel,
     el('label', { title: '大きい順に3つの区間を、地図の上で番号つきの帯にします' }, onMap, ' 地図に出す'),
-    el('span', { class: 'note' }, all ? `同じコースの${same.length}走行の周から` : 'この走行の周から（周の表の上の「まとめ」で切り替え）')));
+    el('span', { class: 'note' }, all ? `同じコースの${use.length}走行の周から` : same.length > 1 ? `${shortWhen(use[0].t0_utc)} の走行の周から（周の一覧の上の「まとめ」で切り替え）` : 'この走行の周から')));
   if (!o || !o.items.length) {
     wrap.append(el('p', { class: 'note' }, o ? 'どの区間も、比べる相手がその区間のベストです' : '区間タイムがそろった周がありません（測位の抜けた周は使いません）'));
     return wrap;
@@ -2065,6 +2191,18 @@ for (const r of document.querySelectorAll('input[name=lapview]')) {
 $('lapstat').onchange = () => {
   state.lapStat = Number($('lapstat').value);
   try { localStorage.setItem('lapstat', String(state.lapStat)); } catch (e) { /* 覚えなくてよい */ }
+  renderTable();
+};
+$('lapsort').value = state.lapSort;
+$('lapsort').onchange = () => {
+  state.lapSort = $('lapsort').value;
+  try { localStorage.setItem('lapsort', state.lapSort); } catch (e) { /* 覚えなくてよい */ }
+  renderTable();
+};
+$('lapstint').checked = state.lapStint;
+$('lapstint').onchange = () => {
+  state.lapStint = $('lapstint').checked;
+  try { localStorage.setItem('lapstint', state.lapStint ? '1' : '0'); } catch (e) { /* 覚えなくてよい */ }
   renderTable();
 };
 renderLapView();

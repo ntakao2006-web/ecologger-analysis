@@ -77,8 +77,27 @@ body.resizing video, body.resizing canvas, body.moving video, body.moving canvas
 .message ul { margin: 0 0 6px; padding-left: 18px; }
 .session { border-top: 1px solid var(--line); padding: 8px 0 10px; }
 .session:first-child { border-top: none; padding-top: 0; }
+/* 周の一覧（SP-10-52）：コースの名前・開いている走行の行・スティントの見出しの行 */
+.gname { font-weight: 700; margin-bottom: 4px; }
+.run { margin-bottom: 2px; }
+details.srun > summary.shead { cursor: pointer; list-style: none; }
+details.srun > summary.shead::-webkit-details-marker { display: none; }
+details.srun > summary.shead::before { content: '▸'; color: var(--muted); font-size: 10px; }
+details.srun[open] > summary.shead::before { content: '▾'; }
+details.srun > .sinfo { margin-left: 16px; }
+details.srun > .note { margin: 2px 0 4px 16px; }
 .shead { display: flex; align-items: center; gap: 8px; }
 .stitle { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swhen, .scount { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.laptable tr.stint td { background: var(--bg); border-top: 1px solid var(--line); padding: 4px 4px 3px; font-size: 12px; cursor: pointer; text-align: left;
+  font-variant-numeric: tabular-nums; }
+.laptable tr.stint:hover td { background: var(--row); }
+.laptable tr.stint .sbox { width: 0; min-width: 100%; white-space: normal; line-height: 1.5; }
+.laptable tr.stint .fold { display: inline-block; width: 14px; color: var(--muted); }
+.laptable tr.stint .verdict { margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; border: 1px solid currentColor; }
+.laptable tr.stint .verdict.good { color: var(--ok); } .laptable tr.stint .verdict.ok { color: var(--accent); }
+.laptable tr.stint .verdict.warn { color: var(--warn); } .laptable tr.stint .verdict.bad { color: var(--ng); }
+.laptable td.run, .laptable th.run { color: var(--muted); font-size: 12px; text-align: left; }
 .x { padding: 0 8px; line-height: 1.4; }
 .sinfo { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
 .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
