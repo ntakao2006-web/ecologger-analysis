@@ -1051,10 +1051,34 @@ def _ends(body):
     return tuple(body[k] if k in body else KEEP for k in ('start', 'goal'))
 
 
+# いつも使う番号。画面の覚え（窓の配置・選んだチャンネル・地図の色など、localStorage）は番号ごとに別に持たれるので、
+# 起動のたびに空いている番号を使うと、前回の覚えが読めなくなっていた（2026-12-06 に見つけた。保存の場所には9つの番号が残っていた）
+PORT = 58730
+
+
+class _Server(ThreadingHTTPServer):
+    # Windows の SO_REUSEADDR は、ほかが待っている番号にも重ねて立ててしまうので使わない。ほかが使っていれば立てられないようにする
+    allow_reuse_address = False
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def start_usual(store=None):
+    """いつもの番号（PORT）で立てる。ほかが使っていれば空いている番号で（そのときは画面の覚えはその回だけ）"""
+    try:
+        return start(PORT, store)
+    except OSError:
+        return start(0, store)
+
+
 def start(port=0, store=None):
     """裏でサーバーを立て、(server, url) を返す。port=0 なら空いている番号を使う"""
     handler = type('BoundHandler', (Handler,), {'store': store or Store()})
-    srv = ThreadingHTTPServer(('127.0.0.1', port), handler)
+    srv = _Server(('127.0.0.1', port), handler)
     srv.daemon_threads = True
     srv.store = handler.store
     threading.Thread(target=srv.serve_forever, name='http', daemon=True).start()

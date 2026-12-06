@@ -123,7 +123,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog='ecoanalysis', description=TITLE)
     ap.add_argument('paths', nargs='*', help='開く走行（.ecorun のフォルダー）')
     ap.add_argument('--browser', action='store_true', help='専用の窓でなく、いつものブラウザで開く')
-    ap.add_argument('--port', type=int, default=0, help='待つ番号（既定：空いている番号）')
+    ap.add_argument('--port', type=int, default=None, help=f'待つ番号（既定：{server.PORT}。使われていれば空いている番号）')
     ap.add_argument('--pick-folder', metavar='FILE', help=argparse.SUPPRESS)
     ap.add_argument('--pick-start', metavar='DIR', help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -134,7 +134,7 @@ def main(argv=None):
     if hand_over(paths):          # 走行が無くても、開いている窓を前に出すだけにする（EcoLoggerの「線を直す」から。SP-14-4）
         return 0
 
-    srv, url = server.start(a.port)
+    srv, url = server.start_usual() if a.port is None else server.start(a.port)
     write_running(srv.server_address[1])
     try:
         srv.store.open_many(paths)

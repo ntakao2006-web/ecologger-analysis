@@ -52,13 +52,22 @@ const Chart = (() => {
     return out;
   }
 
+  function tickStep(lo, hi, n) {
+    const raw = (hi - lo) / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
+    return [1, 2, 2.5, 5, 10].map((k) => k * p).find((k) => k >= raw) || 10 * p;
+  }
   function niceTicks(lo, hi, n) {
     if (!(hi > lo)) return [lo];
-    const raw = (hi - lo) / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
-    const step = [1, 2, 2.5, 5, 10].map((k) => k * p).find((k) => k >= raw) || 10 * p;
+    const step = tickStep(lo, hi, n);
     const out = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toFixed(10));
     return out;
+  }
+  // 目盛りの刻みを書き分けられる小数の桁（0.1 刻みなら1桁、0.25 刻みなら2桁）。
+  // 13.5〜13.8 V のように幅が狭い値でも、目盛りが全部「14」にならないように（2026-12-06）
+  function stepDecimals(step) {
+    for (let k = 0; k < 6; k++) { const v = step * Math.pow(10, k); if (Math.abs(v - Math.round(v)) < 1e-6 * Math.max(1, v)) return k; }
+    return 6;
   }
 
   function fmtX(v) {
@@ -66,7 +75,11 @@ const Chart = (() => {
     const m = Math.floor(v / 60), s = v - m * 60;
     return m ? `${m}:${String(Math.round(s)).padStart(2, '0')}` : `${Math.round(s)}s`;
   }
-  function fmtY(v) { const a = Math.abs(v); return a >= 1000 ? v.toFixed(0) : a >= 10 ? v.toFixed(0) : a >= 1 ? v.toFixed(1) : v.toFixed(2); }
+  // 縦の値。dec はその枠の目盛りの桁。カーソルの読みは刻みより2桁下まで（刻み1なら2桁、0.2なら3桁、100以上なら整数。描いたときに覚える）
+  function fmtY(v, dec) {
+    if (dec === undefined) { const a = Math.abs(v); return a >= 1000 ? v.toFixed(0) : a >= 10 ? v.toFixed(0) : a >= 1 ? v.toFixed(1) : v.toFixed(2); }
+    return v.toFixed(dec);
+  }
 
   function series(panel, lap) {
     if (panel.kind === 'off') return lap.off ? { x: data.grid, y: lap.off } : null;
@@ -149,10 +162,12 @@ const Chart = (() => {
     g.font = '11px "Yu Gothic UI", "Segoe UI", sans-serif';
     g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
     g.textAlign = 'right'; g.textBaseline = 'middle';
+    const ystep = tickStep(lo, hi, 3), ydec = stepDecimals(ystep);
+    p.readDec = Math.min(4, Math.max(0, 2 - Math.floor(Math.log10(ystep) + 1e-9)));
     for (const v of niceTicks(lo, hi, 3)) {
       const y = Math.round(py(v)) + 0.5;
       g.beginPath(); g.moveTo(PAD_L, y); g.lineTo(w - PAD_R, y); g.stroke();
-      g.fillText(fmtY(v), PAD_L - 6, y);
+      g.fillText(fmtY(v, ydec), PAD_L - 6, y);
     }
     for (const v of niceTicks(view[0], view[1], 8)) {
       const x = Math.round(px(v, w)) + 0.5;
@@ -239,7 +254,7 @@ const Chart = (() => {
       const sw = document.createElement('i');
       sw.style.background = opts.color(lap.key);
       item.append(sw, v === null ? '—' : p.kind === 'delta' ? (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(3)
-        : p.kind === 'off' ? (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '右' : '左'} ${Math.abs(v).toFixed(1)}`) : fmtY(v));
+        : p.kind === 'off' ? (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '右' : '左'} ${Math.abs(v).toFixed(1)}`) : fmtY(v, p.readDec));
       p.head.append(item);
     }
   }
