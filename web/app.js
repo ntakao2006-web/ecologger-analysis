@@ -868,7 +868,15 @@ function renderChannelList(meta) {
     };
     return el('label', c.derived ? { title: DERIVED_NOTE[c.derived] } : {}, cb, ` ${c.label || name}${c.unit ? `（${c.unit}）` : ''}`);
   };
-  for (const [name, c] of meta) if (!c.calc && !c.derived) box.append(item(name, c));
+  for (const [name, c] of meta) if (!c.calc && !c.derived && !c.raw) box.append(item(name, c));
+  // 生データ（SP-20）：センサーの軸のまま・換算の前の値。ふだん見るのは車の軸に直した値なので、畳んだ段に分ける（選んでいれば開いておく）
+  const raws = [...meta].filter(([, c]) => c.raw && !c.calc && !c.derived);
+  if (raws.length) {
+    const d = el('details', { class: 'rawchan' }, el('summary', { class: 'calchead', title: 'センサーの軸のまま（ロガーの置き方で軸の向きと並びが変わる）・換算の前の値です。ふだんは車の軸に直したロール・ピッチ・前後G・横G・上下G・ヨーレートを見ます' }, `生データ（センサーの軸のまま・換算の前）${raws.length}本`));
+    for (const [name, c] of raws) d.append(item(name, c));
+    d.open = raws.some(([name]) => state.channels.includes(name));
+    box.append(d);
+  }
   if ([...meta.values()].some((c) => c.derived)) {
     box.append(el('div', { class: 'calchead', title: 'センサーの値ではなく、記録から計算した値です' }, '測位・G から計算（センサーの値ではない）'));
     for (const [name, c] of meta) if (c.derived) box.append(item(name, c));
