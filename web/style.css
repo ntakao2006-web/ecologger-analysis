@@ -37,6 +37,17 @@ select { max-width: 260px; }
 .split.row { flex-direction: row; } .split.col { flex-direction: column; }
 .split > * { min-width: 0; min-height: 0; }
 .holder { display: none; }
+/* 周の一覧の帯と配置のタブ（SP-10-53） */
+.drawer { display: flex; min-width: 0; min-height: 0; }
+.drawer > .pane { flex: 1 1 0px; }
+.drawer.shutting > .pane { opacity: .45; }
+.lapstrip { flex: 0 0 22px; margin-right: 8px; padding: 8px 0; writing-mode: vertical-rl; font-size: 12px; color: var(--muted); border-radius: 6px; }
+.lapstrip:hover { color: var(--accent); border-color: var(--accent); }
+.ltabs { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.ltab { font-size: 12px; padding: 3px 10px; border-radius: 6px 6px 0 0; border-bottom-width: 2px; color: var(--muted); }
+.ltab.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.ltabs .ladd { font-size: 12px; padding: 2px 6px; margin-left: 6px; }
+.ltabs .pbtn:disabled, .pbtn[data-hide]:disabled { opacity: .35; cursor: default; }
 .pane { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 0; min-width: 0; overflow: auto; }
 .pane h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
 .laps .phead { margin-bottom: 6px; }

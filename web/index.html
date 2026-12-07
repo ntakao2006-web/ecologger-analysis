@@ -22,9 +22,7 @@
     <label title="コースの線で、測位から周を切り直したもの"><input type="radio" name="mode" value="app" checked>コースの線で切った周</label>
     <label title="ロガーが走りながら数えた周"><input type="radio" name="mode" value="logger">ロガーの数え</label>
   </div>
-  <label class="refpick" title="枠の並べ方。枠の間の線をドラッグすると大きさが、枠の見出しをドラッグしてほかの枠の上下左右へ落とすと並びが変わります">配置 <select id="layoutsel">
-    <option value="std">標準</option><option value="video">動画を大きく</option><option value="graph">グラフを大きく</option><option value="side">動画とコース図を左右に</option>
-    <option value="mine" hidden>自分で変えた配置</option></select></label>
+  <div class="ltabs" id="ltabs" role="tablist" aria-label="配置（見るものごとの枠の並べ方）"></div>
   <button id="reportbtn" type="button" title="いま選んでいる周・基準の周・区間の線のまま、コース図・速さとタイムの差・まとめ・伸びしろ・区間・周の表を A4 横1枚にまとめます。印刷か PDF に出せます">レポート</button>
   <span class="grow"></span>
   <span id="status" class="status">つないでいます…</span>
@@ -41,7 +39,7 @@
       <select id="lapsort" aria-label="周の並べ方" title="走った順：上が古い周・下が新しい周。速い順：タイムの速い周を上に（スティントで分けているときは、スティントの中で）"><option value="time">走った順</option><option value="fast">速い順</option></select>
       <label class="chk" title="スティント（ピットで止まるまで続けて走った周）ごとに見出しの行を入れて分けます。走行が変わるか、ベストの2倍より遅い周（止まった周）か、前の周から30秒より空いた周で分けます"><input type="checkbox" id="lapstint"> スティント</label>
       <span class="grow"></span>
-      <button id="lapsfold" class="pbtn" type="button" title="周の表を畳んで、ほかの枠を広げる（細い帯を押すと開く）">◂</button><button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button></div>
+      <button id="lapsfold" class="pbtn" type="button" title="周の一覧を閉じて、ほかの枠を広げる（左端の細い帯を押すと開く）">◂</button><button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button></div>
     <div id="message" class="message" hidden></div>
     <div id="sessions"><p class="empty">「走行を開く…」で、走行のフォルダー（名前が .ecorun で終わるもの）を選びます。別の日の走行も続けて開けます。</p></div>
     <div id="secbox" class="secbox" hidden></div>
