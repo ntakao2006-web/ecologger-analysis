@@ -624,11 +624,13 @@ class Store:
         return None
 
     def pick(self):
-        """フォルダーを選んでもらう（前回開いた走行のフォルダーから）。選ばなければ None"""
+        """フォルダーを選んでもらう（前回開いた走行のフォルダーから）。選んだ所の一覧（選ばなければ空）。
+        専用の窓では Ctrl・Shift を押しながら複数選べる（SP-10-54）。ブラウザで開いているときの窓は1つだけ"""
         start = self.pick_start()
-        if self.picker:
-            return self.picker(start)
-        return pick_with_tk(start)
+        got = self.picker(start) if self.picker else pick_with_tk(start)
+        if not got:
+            return []
+        return [str(p) for p in ([got] if isinstance(got, str) else got) if p]
 
 
 def pick_with_tk(start=None):
@@ -1036,7 +1038,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.store.raiser()
             return self._json({'ok': True})
         if path == '/api/pick':
-            return self._json({'ok': True, 'path': self.store.pick()})
+            got = self.store.pick()
+            return self._json({'ok': True, 'paths': got, 'path': got[0] if got else None})
         if path == '/api/last':
             try:
                 self.store.save_last(body.get('paths'), body.get('laps'))

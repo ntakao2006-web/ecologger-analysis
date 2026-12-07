@@ -165,6 +165,25 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .chanlist { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-top: 4px;
   max-height: 320px; overflow: auto; min-width: 200px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
 .chanlist label { display: block; white-space: nowrap; }
+/* ロガーの走行の一覧（SP-10-54）：チェックを付けて複数まとめて開く */
+.lrpick { position: relative; font-size: 13px; }
+.lrpick summary { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; list-style: none; white-space: nowrap; }
+.lrpick summary::-webkit-details-marker { display: none; }
+.lrpick summary::after { content: ' ▾'; color: var(--muted); }
+.lrpick.has summary { border-color: var(--accent); }
+.lrmenu { position: absolute; z-index: 20; left: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.18); min-width: 380px; max-width: 560px; display: flex; flex-direction: column; }
+.lrlist { max-height: min(60vh, 460px); overflow: auto; padding: 4px 0; }
+.lrday { font-size: 11px; font-weight: 600; color: var(--muted); padding: 6px 12px 2px; position: sticky; top: -4px; background: var(--panel); }
+.lrrow { display: flex; align-items: center; gap: 8px; padding: 3px 12px; cursor: pointer; white-space: nowrap; user-select: none; }
+.lrrow:hover { background: var(--row); }
+.lrrow input { margin: 0; flex: none; cursor: pointer; }
+.lrrow.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.lrrow.open { color: var(--muted); cursor: default; }
+.lrrow .tag { font-size: 11px; color: var(--muted); }
+.lrempty { padding: 8px 12px; color: var(--muted); }
+.lrfoot { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); }
+.lrfoot button { font-size: 12px; padding: 3px 10px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin-bottom: 4px; }
 .legend .lg { display: inline-flex; align-items: center; gap: 5px; }
 .legend i, .pval i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
@@ -217,6 +236,14 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .vmiss { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #c9ced8; font-size: 12px; text-align: center; padding: 8px; }
 .vslot.none .vframe { background: var(--row); }
 .vslot.none .vmiss { color: var(--muted); }
+/* 動画の下の帯（SP-10-54）：⏮・再生・シークバー・時刻・速さ・繰り返す */
+.vbar { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; flex: none; }
+.vbar[hidden] { display: none; }
+.vbar button { font-size: 12px; padding: 2px 8px; white-space: nowrap; }
+.vbar #vplay { min-width: 72px; }
+.vbar select { font-size: 12px; padding: 1px 4px; }
+.vseek { flex: 1; min-width: 60px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.vtime { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 9.5em; text-align: right; }
 /* 計算チャンネル */
 .calchead { margin: 6px 0 2px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--muted); font-weight: 600; }
 .calcrow { display: flex; align-items: center; gap: 6px; }

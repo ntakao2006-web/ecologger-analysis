@@ -26,6 +26,39 @@ class AppTest(unittest.TestCase):
             p.stop()
         self.tmp.cleanup()
 
+    def test_runs_in_picks_run_folders(self):
+        # 窓へ落とされた所から走行を拾う（SP-10-54）：走行そのもの・走行の入ったフォルダー（1段下）。ほかは捨てる
+        root = Path(self.tmp.name) / 'drop'
+        a = write_sample(root / 'day' / 'a.ecorun')
+        b = write_sample(root / 'day' / 'b.ecorun')
+        (root / 'day' / 'notes').mkdir()
+        (root / 'x.txt').write_text('x', encoding='utf-8')
+        self.assertEqual(app.runs_in([str(b)]), [str(b)])
+        self.assertEqual(app.runs_in([str(root / 'day')]), [str(a), str(b)])
+        self.assertEqual(app.runs_in([str(a), str(root / 'day'), None, str(root / 'x.txt'), str(root / 'nai')]), [str(a), str(b)])
+        self.assertEqual(app.runs_in([str(root / 'day')], limit=1), [str(a)])
+
+    def test_bind_drop_opens_dropped_runs(self):
+        root = Path(self.tmp.name) / 'drop2'
+        a = write_sample(root / 'a.ecorun')
+        handlers = {}
+
+        class Ev:
+            def __init__(self, name): self.name = name
+            def __iadd__(self, h): handlers[self.name] = h; return self
+
+        class Events:
+            dragenter, dragover, drop = Ev('dragenter'), Ev('dragover'), Ev('drop')
+
+        win = mock.Mock()
+        win.dom.document.events = Events()
+        store = mock.Mock()
+        app.bind_drop(win, store)
+        handlers['drop'].callback({'dataTransfer': {'files': [{'name': 'a.ecorun', 'pywebviewFullPath': str(a)}]}})
+        store.open_many.assert_called_once_with([str(a)])
+        handlers['drop'].callback({'dataTransfer': {'files': [{'name': 'x.txt', 'pywebviewFullPath': str(root / 'x.txt')}]}})
+        store.notify.assert_called_once()
+
     def test_webview2_version_reads_registry(self):
         v = app.webview2_version()
         if sys.platform == 'win32':

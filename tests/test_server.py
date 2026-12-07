@@ -95,6 +95,7 @@ class ServerTest(unittest.TestCase):
     def test_open_list_close(self):
         j = self.api('pick', {})[1]
         self.assertEqual(j['path'], str(self.sample))
+        self.assertEqual(j['paths'], [str(self.sample)])
         code, j = self.api('open', {'path': j['path']})
         self.assertEqual(code, 200, j)
         s = j['session']
@@ -111,6 +112,20 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(self.api('close', {'id': s['id']})[1]['ok'])
         self.assertEqual(self.api('sessions')[1]['sessions'], [])
         self.assertTrue(any((self.home / 'cache').glob('*.npz')))   # 読んだ表を覚えた
+
+    def test_pick_many(self):
+        # 専用の窓では複数選べる（SP-10-54）。選ばなければ空の一覧
+        keep = self.srv.store.picker
+        try:
+            self.srv.store.picker = lambda start=None: [str(self.sample), str(self.sample) + '2']
+            j = self.api('pick', {})[1]
+            self.assertEqual(j['paths'], [str(self.sample), str(self.sample) + '2'])
+            self.assertEqual(j['path'], str(self.sample))
+            self.srv.store.picker = lambda start=None: []
+            j = self.api('pick', {})[1]
+            self.assertEqual((j['paths'], j['path']), ([], None))
+        finally:
+            self.srv.store.picker = keep
 
     def test_last_and_pick_start(self):
         key = self.api('open', {'path': str(self.sample)})[1]['session']['path']

@@ -71,6 +71,57 @@ def pick_folder(out, start=None):
     return 0
 
 
+DROP_MAX = 20
+
+
+def runs_in(paths, limit=DROP_MAX):
+    """窓へ落とされた所から走行のフォルダーを拾う（SP-10-54）：走行そのもの（session.json がある）か、
+    走行の入ったフォルダー（1段下まで、名前の順）。重なりは1つにする"""
+    out = []
+    for p in paths:
+        if not p:
+            continue
+        d = Path(p)
+        try:
+            if (d / 'session.json').is_file():
+                got = [d]
+            elif d.is_dir():
+                got = sorted(c for c in d.iterdir() if (c / 'session.json').is_file())
+            else:
+                got = []
+        except OSError:
+            continue
+        for g in got:
+            if str(g) not in out:
+                out.append(str(g))
+    return out[:limit]
+
+
+def bind_drop(win, store):
+    """エクスプローラーから窓へ走行のフォルダーを落とすと開く（複数をまとめて。走行の入ったフォルダーでもよい）。
+    pywebview がページの drop で落とされた所の本当の場所（pywebviewFullPath）を渡してくれる"""
+    try:
+        from webview.dom import DOMEventHandler
+    except ImportError:
+        return
+
+    def on_drag(_e):
+        pass
+
+    def on_drop(e):
+        files = ((e or {}).get('dataTransfer') or {}).get('files') or []
+        got = runs_in([f.get('pywebviewFullPath') for f in files if isinstance(f, dict)])
+        if got:
+            store.open_many(got)
+        elif files:
+            store.notify('落としたものに走行（.ecorun のフォルダー）がありません')
+
+    doc = win.dom.document
+    doc.events.dragenter += DOMEventHandler(on_drag, True, True)
+    doc.events.dragover += DOMEventHandler(on_drag, True, True, debounce=500)
+    doc.events.drop += DOMEventHandler(on_drop, True, True)
+
+
 def hand_over(paths, timeout=120):
     """もう開いているアプリへ走行を渡す。渡せたら True"""
     try:
@@ -169,8 +220,8 @@ def main(argv=None):
         win = webview.create_window(f'{TITLE} {__version__}', url, width=1400, height=900, min_size=(900, 600))
 
         def pick(start=None):
-            got = win.create_file_dialog(webview.FileDialog.FOLDER, directory=start or '')
-            return str(got[0]) if got else None
+            got = win.create_file_dialog(webview.FileDialog.FOLDER, directory=start or '', allow_multiple=True)
+            return [str(p) for p in got] if got else []
 
         def raise_window():
             try:
@@ -184,7 +235,7 @@ def main(argv=None):
         srv.store.picker = pick
         srv.store.raiser = raise_window
         STORAGE.mkdir(parents=True, exist_ok=True)
-        webview.start(gui='edgechromium', private_mode=False, storage_path=str(STORAGE),   # 窓を閉じるまで戻らない
+        webview.start(bind_drop, (win, srv.store), gui='edgechromium', private_mode=False, storage_path=str(STORAGE),   # 窓を閉じるまで戻らない
                       icon=str(ICON) if ICON.is_file() else None)   # 渡さないと exe か pythonw.exe の絵（pywebview の winforms が使う）
         return 0
     finally:

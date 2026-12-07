@@ -1,12 +1,16 @@
 // 動画（2周を上下に並べる）。動画の秒は、書き出しの sync（[動画の秒, 周の頭からの秒]）から補って出す。手で合わせる所は無い。
 // 止まっているとき：グラフ・コース図のカーソルに合わせて、2本ともその所（距離か時間）へ動かす。
 // 再生するとき：上の動画が先に立ち、その秒からカーソルを動かす。下の動画は同じ所（距離なら同じ地点）を追う。
+// 下の帯（SP-10-54）：上の動画の周の中の位置をシークバーで動かせる。⏮で周の頭へ、周の終わりで ▶ を押すと頭から、
+// 「繰り返す」なら周（区間を再生しているときは区間）の終わりで頭へ戻って続ける。
 'use strict';
 
 const VideoPane = (() => {
   const DRIFT_S = 0.3, FPS = 15;
   let opts = null, laps = [], slots = [], playing = false, raf = 0, lastTick = 0, lastX = null;
   let until = null;           // ここ（横軸の値）まで来たら止める（区間を再生するとき。SP-10-16）
+  let rangeFrom = null;       // 区間を再生しているときの区間の頭（繰り返すときに戻る所）
+  let dragging = false;       // シークバーをつかんでいる間は、再生でつまみを動かさない
 
   // 増える一方の xa で x のときの ya（範囲の外は null）
   function interp(xa, ya, x) {
@@ -120,6 +124,7 @@ const VideoPane = (() => {
     // カーソルがまだ無ければ、その周の動画の頭を出しておく
     const t = x === null ? ((lap.video || [])[0] || { from: null }).from : lapTimeAt(lap, x);
     slot.pos.textContent = t === null ? '' : `周の頭から ${t.toFixed(2)}秒`;
+    if (slot === slots[0]) bar(t);
     if (t === null) { showMiss(slot, opts.x() === 'dist' ? 'この地点はこの周の測位から外れています' : 'この周の外です'); return null; }
     const seg = segAt(lap, t);
     if (!seg) { showMiss(slot, 'この所の動画はありません'); return null; }
@@ -152,13 +157,18 @@ const VideoPane = (() => {
     }
     const t = lapSec(a.seg, a.video.currentTime);
     if (t === null || t >= lapA.time_s) {
+      if (t !== null && opts.loop() && until === null && jump(startX(lapA))) { raf = requestAnimationFrame(tick); return; }
       const xe = xAt(lapA, lapA.time_s);         // 周の終わりで止める。カーソルも終わりへ
-      if (t !== null && xe !== null) { lastX = xe; opts.onTime(xe); }
+      if (t !== null && xe !== null) { lastX = xe; opts.onTime(xe); bar(lapA.time_s); }
       stop(); return;
     }
     const x = xAt(lapA, t);
-    if (until !== null && x !== null && x >= until) { lastX = until; opts.onTime(until); stop(); return; }
+    if (until !== null && x !== null && x >= until) {
+      if (opts.loop() && rangeFrom !== null && jump(rangeFrom)) { raf = requestAnimationFrame(tick); return; }
+      lastX = until; opts.onTime(until); stop(); return;
+    }
     a.pos.textContent = `周の頭から ${t.toFixed(2)}秒`;
+    if (!dragging) bar(t);
     if (x !== null && now - lastTick >= 1000 / FPS) {
       lastTick = now; lastX = x;
       opts.onTime(x);
@@ -193,11 +203,10 @@ const VideoPane = (() => {
     if (!lapOf(a)) return;
     let x = lastX;
     const lapA = lapOf(a);
-    // カーソルが無い・周の外・動画の無い所なら、周の頭（動画のある最初の所）から
-    if (x === null || segAt(lapA, lapTimeAt(lapA, x)) === null) {
-      const first = (lapA.video || [])[0];
-      if (!first) return;
-      x = xAt(lapA, first.from);
+    // カーソルが無い・周の外・動画の無い所・周の終わり（前の再生が止まった所）なら、周の頭（動画のある最初の所）から
+    const tx = x === null ? null : lapTimeAt(lapA, x);
+    if (x === null || segAt(lapA, tx) === null || tx >= lapA.time_s - 0.05) {
+      x = startX(lapA);
       if (x === null) return;
       opts.onTime(x);
     }
@@ -209,9 +218,72 @@ const VideoPane = (() => {
     if (!raf) raf = requestAnimationFrame(tick);
   }
 
+  // その周の頭（動画のある最初の所）の横軸の値
+  function startX(lap) {
+    const first = (lap.video || [])[0];
+    return first ? xAt(lap, Math.max(0, first.from)) : null;
+  }
+  // 再生したまま、上の動画を横軸の値 x の所へ飛ばす（下の動画は tick が追う）。x の所に動画が無ければ false
+  function jump(x) {
+    const a = slots[0], lap = lapOf(a);
+    if (!lap || x === null) return false;
+    const t = lapTimeAt(lap, x), seg = segAt(lap, t);
+    if (!seg) return false;
+    lastX = x;
+    setTime(a, seg, videoSec(seg, t));
+    a.video.play().catch(() => {});
+    opts.onTime(x); bar(t);
+    return true;
+  }
+  // 上の動画の周の中の秒 t へ動かす（シークバー・⏮）。再生中なら再生したまま
+  function seekLap(t) {
+    const lap = lapOf(slots[0]);
+    if (!lap) return;
+    t = Math.max(0, Math.min(lap.time_s, t));
+    const x = xAt(lap, t);
+    if (x === null) return;
+    if (playing) { if (!jump(x)) { lastX = x; opts.onTime(x); seekSlot(slots[0], x); } return; }
+    opts.onTime(x);
+    seekAll(x);
+  }
+  // 下の帯：シークバーのつまみと時刻（t は上の動画の周の頭からの秒。null なら周の頭）
+  function bar(t) {
+    const c = opts.bar;
+    if (!c) return;
+    const lap = lapOf(slots[0]), T = lap ? lap.time_s : 0;
+    c.seek.disabled = c.head.disabled = !lap;
+    c.seek.max = T ? T.toFixed(2) : '1';
+    if (!dragging) c.seek.value = t === null || t === undefined ? 0 : Math.max(0, Math.min(T, t));
+    const v = +c.seek.value;
+    c.time.textContent = lap ? `${fmtT(v)} / ${fmtT(T)}` : '';
+  }
+  function fmtT(s) { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(2)}`; }
+  function bindBar() {
+    const c = opts.bar;
+    if (!c) return;
+    c.seek.addEventListener('pointerdown', () => { dragging = true; });
+    const up = () => { dragging = false; };
+    c.seek.addEventListener('pointerup', up); c.seek.addEventListener('pointercancel', up);
+    c.seek.addEventListener('change', up);
+    c.seek.addEventListener('input', () => { seekLap(+c.seek.value); });
+    // ← → は1秒、Shift を押しながらなら5秒
+    c.seek.addEventListener('keydown', (e) => {
+      const d = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[e.key];
+      if (!d) return;
+      e.preventDefault(); e.stopPropagation();
+      seekLap(+c.seek.value + d * (e.shiftKey ? 5 : 1));
+    });
+    c.head.addEventListener('click', () => {
+      const lap = lapOf(slots[0]), x = lap ? (rangeFrom !== null && playing ? rangeFrom : startX(lap)) : null;
+      if (x === null) return;
+      if (playing) { jump(x); return; }
+      opts.onTime(x); seekAll(x);
+    });
+  }
+
   function stop() {
     playing = false;
-    until = null;
+    until = null; rangeFrom = null;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     for (const s of slots) { s.video.pause(); s.video.playbackRate = 1; }
@@ -227,6 +299,7 @@ const VideoPane = (() => {
       s.wrap.classList.toggle('none', !lap);
       if (!lap) { s.video.removeAttribute('src'); s.video.load(); s.url = null; s.seg = null; showMiss(s, '周を選んでください'); s.pos.textContent = ''; }
     }
+    if (!lapOf(slots[0])) bar(null);
   }
 
   function fillSelects() {
@@ -253,10 +326,12 @@ const VideoPane = (() => {
   }
 
   return {
-    // o：{x() 'dist'|'time', color(key), rate() 再生の速さ, onTime(x) 再生中にカーソルを動かす, onPlayState(bool)}
+    // o：{x() 'dist'|'time', color(key), rate() 再生の速さ, onTime(x) 再生中にカーソルを動かす, onPlayState(bool),
+    //     loop() 繰り返すか, bar {seek シークバー, time 時刻, head ⏮}}
     init(box, o) {
       opts = o;
       slots = [makeSlot(box, '上', true), makeSlot(box, '下', false)];
+      bindBar();
     },
     // 重ね合わせの返事を受ける。動画のある周の数を返す
     show(data) {
@@ -297,6 +372,7 @@ const VideoPane = (() => {
       list.slice(0, slots.length).forEach((m, i) => {
         const slot = slots[i], lap = lapOf(slot), seg = lap ? segAt(lap, m.t) : null;
         slot.pos.textContent = `周の頭から ${m.t.toFixed(2)}秒`;
+        if (i === 0) bar(m.t);
         if (!seg) { showMiss(slot, 'この瞬間の動画がありません'); return; }
         showMiss(slot, null);
         setTime(slot, seg, videoSec(seg, m.t));
@@ -310,7 +386,7 @@ const VideoPane = (() => {
       if (!lapA || segAt(lapA, lapTimeAt(lapA, x)) === null) return false;
       lastX = x;
       play();
-      until = end;
+      until = end; rangeFrom = x;
       return playing;
     },
     stop() { if (playing) stop(); },

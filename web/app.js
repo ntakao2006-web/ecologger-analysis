@@ -1291,6 +1291,7 @@ async function loadOutline() {
 
 function showVideo(n) {
   $('vbox').hidden = !n;
+  $('vbar').hidden = !n;
   $('vplay').disabled = !n;
   $('videoEmpty').hidden = !!n;
   $('videoEmpty').textContent = state.picked.size && !n
@@ -1773,17 +1774,27 @@ async function openPath(path) {
   }
 }
 
+// 選ぶ窓では Ctrl・Shift を押しながら複数の走行を選べる（SP-10-54）。選んだ順に1本ずつ開く
 async function pickAndOpen() {
   const btn = $('open');
   btn.disabled = true;
   try {
     const j = await api('pick', {});
-    if (j.ok && j.path) await openPath(j.path);
+    const paths = j.ok ? (j.paths || (j.path ? [j.path] : [])) : [];
+    await openMany(paths);
   } catch (e) {
     status('裏の処理とつながっていません', 'ng');
   } finally {
     btn.disabled = false;
   }
+}
+
+async function openMany(paths) {
+  for (let i = 0; i < paths.length; i++) {
+    if (paths.length > 1) status(`読み込んでいます…（${paths.length}本のうち${i + 1}本目）`);
+    await openPath(paths[i]);
+  }
+  if (paths.length > 1) status(`${paths.length}本の走行を開きました`, 'ok');
 }
 
 // ---------------------------------------------------------------- 前回の続き
@@ -1855,23 +1866,85 @@ const samePath = (a, b) => !!a && !!b && a.replace(/\//g, '\\').replace(/\\+$/, 
 let loggerRunsSig = '';
 let pendingVideo = null;          // 動画つきの書き出しを待っている走行：{run, old}（old は差し替える、開いている動画なしの走行）
 
+// 一覧は MoTeC i2 Pro のように、チェックを付けて（もう一度押すと外れる）まとめて開く（SP-10-54）
+const lrChecked = new Set();      // チェックを付けた走行の id（一覧を読み直しても残す）
+let lrLast = null;                // 最後に押した行（Shift で間をまとめて付ける・外す）
+const lrIsOpen = (r) => state.sessions.some((s) => samePath(s.path, r.ecorun) || samePath(s.path, r.ecorun_video));
+
 async function loadLoggerRuns() {
-  const sel = $('loggerruns');
   let j;
   try { j = await api('logger_runs'); } catch (e) { return; }
   loggerRuns = j.runs || [];
-  sel.textContent = '';
-  sel.append(el('option', { value: '' }, loggerRuns.length ? 'ロガーの走行' : 'ロガーの走行（まだありません）'));
-  const t = (s) => new Date(s * 1000).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
-  let day = null, group = null;
-  for (const r of loggerRuns.filter((x) => (x.minutes || 0) >= 3)) {
-    if (r.day !== day) { day = r.day; group = el('optgroup', { label: (day || '').replace(/-/g, '/') }); sel.append(group); }
-    const video = r.video === 'all' ? '・動画' : r.video === 'part' ? '・動画は一部' : '';
-    const label = `${t(r.start)}〜${t(r.end)}（${Math.round(r.minutes)}分）${r.course_name ? '・' + r.course_name : ''}${r.laps ? `・${r.laps}周` : ''}${video}${r.ecorun || r.ecorun_video ? '' : '・書き出しがまだ'}`;
-    group.append(el('option', { value: r.id }, label));
-  }
+  renderLoggerRuns();
   const sig = JSON.stringify(loggerRuns.map((r) => [r.id, r.ecorun, r.ecorun_video, r.video]));
   if (sig !== loggerRunsSig) { loggerRunsSig = sig; if (state.sessions.length) renderTable(); }    // 周の表の「動画を入れる」を出し直す（変わったときだけ）
+}
+
+function renderLoggerRuns() {
+  const list = $('lrlist'), shown = loggerRuns.filter((x) => (x.minutes || 0) >= 3);
+  for (const id of [...lrChecked]) { const r = shown.find((x) => x.id === id); if (!r || lrIsOpen(r)) lrChecked.delete(id); }
+  const scroll = list.scrollTop;
+  list.textContent = '';
+  if (!shown.length) list.append(el('div', { class: 'lrempty' }, 'まだありません（EcoLoggerで回収した走行がここに並びます）'));
+  const t = (s) => new Date(s * 1000).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  let day = null;
+  for (const r of shown) {
+    if (r.day !== day) { day = r.day; list.append(el('div', { class: 'lrday' }, (day || '').replace(/-/g, '/'))); }
+    const video = r.video === 'all' ? '・動画' : r.video === 'part' ? '・動画は一部' : '';
+    const label = `${t(r.start)}〜${t(r.end)}（${Math.round(r.minutes)}分）${r.course_name ? '・' + r.course_name : ''}${r.laps ? `・${r.laps}周` : ''}${video}`;
+    const open = lrIsOpen(r), on = lrChecked.has(r.id);
+    const cb = el('input', { type: 'checkbox', disabled: open || null });
+    cb.checked = open || on;
+    const row = el('label', { class: `lrrow${on ? ' on' : ''}${open ? ' open' : ''}`, 'data-id': r.id,
+      title: open ? 'もう開いています' : `押すとチェックを付ける・外す。ダブルクリックでこの1本だけを開きます${r.ecorun || r.ecorun_video ? '' : '\n（解析用の書き出しがまだなので、開くときにEcoLoggerが書き出します）'}` },
+    cb, el('span', {}, label), open ? el('span', { class: 'tag' }, '開いています') : (r.ecorun || r.ecorun_video ? null : el('span', { class: 'tag' }, '書き出しがまだ')));
+    if (!open) {
+      cb.onclick = (e) => lrToggle(r.id, cb.checked, e.shiftKey);
+      row.ondblclick = (e) => { e.preventDefault(); lrChecked.clear(); lrChecked.add(r.id); openCheckedRuns(); };
+    }
+    list.append(row);
+  }
+  list.scrollTop = scroll;
+  renderLrFoot();
+}
+
+// チェックを付ける・外す。Shift を押しながらなら、前に押した行からこの行までを同じにする
+function lrToggle(id, on, shift) {
+  const ids = [...$('lrlist').querySelectorAll('.lrrow:not(.open)')].map((x) => x.dataset.id);
+  const a = ids.indexOf(lrLast), b = ids.indexOf(id);
+  const pick = shift && a >= 0 && b >= 0 ? ids.slice(Math.min(a, b), Math.max(a, b) + 1) : [id];
+  for (const k of pick) { if (on) lrChecked.add(k); else lrChecked.delete(k); }
+  lrLast = id;
+  for (const row of $('lrlist').querySelectorAll('.lrrow:not(.open)')) {
+    const v = lrChecked.has(row.dataset.id);
+    row.classList.toggle('on', v); row.querySelector('input').checked = v;
+  }
+  renderLrFoot();
+}
+
+function renderLrFoot() {
+  const n = lrChecked.size;
+  $('lropen').disabled = !n || !!state.exporting;
+  $('lropen').textContent = n ? `${n}本を開く` : '開く';
+  $('lrclear').disabled = !n;
+  $('lrcount').textContent = n ? `${n}本にチェック` : 'チェックを付けて開く';
+  $('lrpick').classList.toggle('has', !!n);
+  $('lrsum').textContent = n ? `ロガーの走行（${n}）` : 'ロガーの走行';
+}
+
+// チェックを付けた走行を、走った順（古い方から）に1本ずつ開く。書き出しがまだの走行はEcoLoggerに書き出してもらってから
+async function openCheckedRuns() {
+  const ids = loggerRuns.filter((r) => lrChecked.has(r.id)).sort((a, b) => (a.start || 0) - (b.start || 0)).map((r) => r.id);
+  if (!ids.length) return;
+  $('lrpick').open = false;
+  lrChecked.clear(); lrLast = null;
+  renderLrFoot();
+  for (let i = 0; i < ids.length; i++) {
+    if (ids.length > 1) status(`ロガーの走行を開いています…（${ids.length}本のうち${i + 1}本目）`);
+    await openLoggerRun(ids[i]);
+  }
+  if (ids.length > 1) status(`${ids.length}本の走行を開きました`, 'ok');
+  renderLoggerRuns();
 }
 
 // 開いている走行に当たるロガーの走行（動画なしの書き出しか動画つきの書き出しのどちらか）
@@ -2176,10 +2249,15 @@ $('open').onclick = pickAndOpen;
 $('reportbtn').onclick = () => Report.open();
 $('resume').onclick = resume;
 $('recent').onchange = (e) => { const p = e.target.value; e.target.value = ''; if (p) openPath(p); };
-$('loggerruns').onchange = (e) => { const id = e.target.value; e.target.value = ''; if (id) openLoggerRun(id); };
+$('lropen').onclick = openCheckedRuns;
+$('lrclear').onclick = () => { lrChecked.clear(); lrLast = null; renderLoggerRuns(); };
+$('lrpick').addEventListener('toggle', () => { if ($('lrpick').open) renderLoggerRuns(); });   // 開いている走行の印を今に合わせる
+// ロガーの走行の一覧は、外を押すか Esc で閉じる（チェックは残す）
+document.addEventListener('pointerdown', (e) => { const d = $('lrpick'); if (d.open && !d.contains(e.target)) d.open = false; });
+document.addEventListener('keydown', (e) => { const d = $('lrpick'); if (e.key === 'Escape' && d.open) { d.open = false; $('lrsum').focus(); } });
 try { $('runvideo').checked = localStorage.getItem('runvideo') === '1'; } catch (e) { $('runvideo').checked = false; }
 $('runvideo').onchange = () => { try { localStorage.setItem('runvideo', $('runvideo').checked ? '1' : '0'); } catch (e) { /* 覚えなくてよい */ } };
-setInterval(() => { if (document.activeElement !== $('loggerruns')) loadLoggerRuns(); }, 30000);   // EcoLoggerで回収したら並ぶ
+setInterval(() => { loadLoggerRuns(); }, 30000);   // EcoLoggerで回収したら並ぶ
 for (const r of document.querySelectorAll('input[name=mode]')) r.onchange = () => { state.mode = r.value; render(); };
 for (const r of document.querySelectorAll('input[name=lapview]')) {
   r.onchange = () => {
@@ -2269,8 +2347,22 @@ VideoPane.init($('vbox'), {
   x: () => state.x, color: colorFor, rate: () => +$('vrate').value,
   onTime: (x) => { Chart.pin(x); setCursors(x); },
   onPlayState: (on) => { $('vplay').textContent = on ? '⏸ 止める' : '▶ 再生'; },
+  loop: () => $('vloop').checked,
+  bar: { seek: $('vseek'), time: $('vtime'), head: $('vhead') },
 });
-$('vplay').onclick = () => VideoPane.toggle();
+$('vplay').onclick = () => { stopCursorPlay(); VideoPane.toggle(); };
+// 繰り返すか（選び直しは覚える）
+try { $('vloop').checked = localStorage.getItem('vloop') === '1'; } catch (e) { /* 覚えなくてよい */ }
+$('vloop').onchange = () => { try { localStorage.setItem('vloop', $('vloop').checked ? '1' : '0'); } catch (e) { /* 覚えなくてよい */ } };
+// Space で動画の再生・止める（字を打つ欄・ボタンの上・窓が開いているとき・線やコース図を直しているときは除く）
+document.addEventListener('keydown', (e) => {
+  if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || $('vplay').disabled || $('vbar').hidden) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' && t.type !== 'range' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.tagName === 'BUTTON' || t.isContentEditable)) return;
+  if (document.querySelector('dialog[open]') || state.outedit || state.draft || state.secdraft) return;
+  e.preventDefault();
+  stopCursorPlay(); VideoPane.toggle();
+});
 GCircle.init($('gcv'), $('ginfo'), $('gnote'), { x: () => state.x, color: colorFor });
 $('gsrcsel').value = state.gsrc;
 $('gsrcsel').onchange = (e) => {
