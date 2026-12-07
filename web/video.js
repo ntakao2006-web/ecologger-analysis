@@ -90,9 +90,11 @@ const VideoPane = (() => {
 
   function lapOf(slot) { return laps.find((l) => l.key === slot.key) || null; }
 
+  // text：文字か、ボタンを含む要素（動画の無い周の知らせ）
   function showMiss(slot, text) {
     slot.miss.hidden = !text;
-    slot.miss.textContent = text || '';
+    slot.miss.textContent = '';
+    if (text) slot.miss.append(text);
     slot.video.style.visibility = text ? 'hidden' : 'visible';
   }
 
@@ -293,11 +295,19 @@ const VideoPane = (() => {
 
   // ---------------------------------------------------------------- 選ぶ周
   function refresh() {
+    // 選んだのに動画の無い周があれば、空いた欄にそれを出す（なぜ1本だけなのか分かるように。SP-10-55）
+    const without = laps.filter((l) => !(l.video && l.video.length)).map((l) => l.key);
+    let told = false;
     for (const s of slots) {
       const lap = lapOf(s);
       s.sw.style.background = lap ? opts.color(lap.key) : 'transparent';
       s.wrap.classList.toggle('none', !lap);
-      if (!lap) { s.video.removeAttribute('src'); s.video.load(); s.url = null; s.seg = null; showMiss(s, '周を選んでください'); s.pos.textContent = ''; }
+      if (!lap) {
+        s.video.removeAttribute('src'); s.video.load(); s.url = null; s.seg = null; s.pos.textContent = '';
+        const note = !told && without.length && opts.missing ? opts.missing(without) : null;
+        told = told || !!note;
+        showMiss(s, note || '周を選んでください');
+      }
     }
     if (!lapOf(slots[0])) bar(null);
   }
@@ -327,7 +337,7 @@ const VideoPane = (() => {
 
   return {
     // o：{x() 'dist'|'time', color(key), rate() 再生の速さ, onTime(x) 再生中にカーソルを動かす, onPlayState(bool),
-    //     loop() 繰り返すか, bar {seek シークバー, time 時刻, head ⏮}}
+    //     loop() 繰り返すか, bar {seek シークバー, time 時刻, head ⏮}, missing(keys) 動画の無い周の知らせ（要素か null）}
     init(box, o) {
       opts = o;
       slots = [makeSlot(box, '上', true), makeSlot(box, '下', false)];

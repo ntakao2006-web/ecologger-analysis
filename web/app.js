@@ -1297,6 +1297,7 @@ function showVideo(n) {
   $('videoEmpty').textContent = state.picked.size && !n
     ? '選んだ周に動画がありません（動画が入っているのは、書き出しのときに動画を添えた走行だけです）'
     : '選んだ周に動画があれば、ここに2周を並べます（枠が横長なら左右、縦長なら上下）。グラフやコース図のカーソルに合わせて動きます。';
+  if (!n && state.picked.size) { const note = noVideoNote([...state.picked]); if (note) $('videoEmpty').append(note); }
 }
 
 // ---------------------------------------------------------------- 計算チャンネル
@@ -1967,6 +1968,28 @@ function videoButton(s) {
   return b;
 }
 
+// 選んだ周のうち動画を出せない周を、走行ごとに「12/05 12:19 の16周は動画なしで開いています」と、その場で直すボタン（SP-10-55）。
+// keys：動画の無い周の key。出すものが無ければ null
+function noVideoNote(keys) {
+  const bySid = new Map();
+  for (const k of keys) {
+    const i = k.lastIndexOf(':'), sid = k.slice(0, i);
+    if (!bySid.has(sid)) bySid.set(sid, []);
+    bySid.get(sid).push(k.slice(i + 1));
+  }
+  const box = el('div', { class: 'vnote' });
+  for (const [sid, laps] of bySid) {
+    const s = state.sessions.find((x) => x.id === sid);
+    if (!s) continue;
+    const r = loggerRunOf(s), b = videoButton(s);
+    const why = s.videos ? 'この周の動画がありません（録画が途切れていた所）'
+      : b ? '動画なしで開いています'
+        : r && (!r.video || r.video === 'none') ? 'この走行には動画がありません' : '動画の入っていない書き出しです';
+    box.append(el('div', { class: 'vnoteline' }, el('span', {}, `${shortWhen(s.t0_utc)} の${laps.sort((a, b) => a - b).join('・')}周は${why}`), b));
+  }
+  return box.childNodes.length ? box : null;
+}
+
 async function openLoggerRun(id, wantVideo = $('runvideo').checked, old = null) {
   const r = loggerRuns.find((x) => x.id === id);
   if (!r) return;
@@ -1975,7 +1998,8 @@ async function openLoggerRun(id, wantVideo = $('runvideo').checked, old = null) 
     status('この走行には動画がありません。動画なしで開きます');
     wantVideo = false;
   }
-  const have = wantVideo ? r.ecorun_video : r.ecorun;
+  // 動画つきの書き出しがもうあれば、「動画も」が無くてもそちらを開く（書き出し済みなので手間も容量も増えない。SP-10-55）
+  const have = r.ecorun_video || (wantVideo ? null : r.ecorun);
   if (have) { await openPath(have); if (old) swapSession(old, have); return; }
   if (pendingVideo || (state.exporting)) { status('ほかの走行を書き出している途中です。終わってからもう一度選んでください', 'ng'); return; }
   if (wantVideo) {
@@ -2348,6 +2372,7 @@ VideoPane.init($('vbox'), {
   onTime: (x) => { Chart.pin(x); setCursors(x); },
   onPlayState: (on) => { $('vplay').textContent = on ? '⏸ 止める' : '▶ 再生'; },
   loop: () => $('vloop').checked,
+  missing: noVideoNote,
   bar: { seek: $('vseek'), time: $('vtime'), head: $('vhead') },
 });
 $('vplay').onclick = () => { stopCursorPlay(); VideoPane.toggle(); };
