@@ -47,6 +47,7 @@ def build():
     ensure_venv()
     sep = os.pathsep
     args = [str(PY), '-m', 'PyInstaller', '--noconfirm', '--clean', '--onedir', '--windowed', '--name', NAME,
+            '--icon', str(ROOT / 'web' / 'icon.ico'),
             '--distpath', str(DIST), '--workpath', str(ROOT / 'build'), '--specpath', str(ROOT / 'build'),
             '--paths', str(ROOT),
             '--add-data', f'{ROOT / "web"}{sep}web',

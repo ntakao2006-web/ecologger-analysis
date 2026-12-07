@@ -26,6 +26,8 @@ TITLE = 'EcoLogger Analysis'
 # 窓（WebView2）の作業場所。一時フォルダーに作らせると閉じたあと消しそこねて溜まるので、決まった所に置く
 STORAGE = server.HOME / 'webview'
 RUNNING = server.HOME / 'running.json'
+ICON = server.WEB / 'icon.ico'          # 窓の左上とタスクバーの絵（EcoLogger のデスクトップのアイコンと同じ絵）
+APP_ID = 'EcoLogger.Analysis'           # タスクバーで pythonw.exe とまとめられないための名前（EcoLogger のデスクトップのアイコンにも同じものが付く）
 IDLE_S = 45            # ブラウザで開いたとき、画面からの知らせがこれだけ途絶えたら終わる
 FIRST_S = 180          # ブラウザが一度も知らせてこないまま、これだけ経ったら終わる
 WEBVIEW2_MIN = (86, 0, 622, 0)
@@ -119,6 +121,18 @@ def run_in_browser(srv, url, why):
         pass
 
 
+def set_app_id(app_id=APP_ID):
+    """このプロセスをタスクバーで「EcoLogger Analysis」として扱わせる（2026-12-07）。
+    付けないと（ソースから pythonw で動かしたとき）pythonw.exe の1つとまとめられ、Python の絵が出る。窓を作る前に呼ぶ"""
+    if os.name != 'nt':
+        return False
+    try:
+        import ctypes
+        return ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id) == 0
+    except (AttributeError, OSError):
+        return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='ecoanalysis', description=TITLE)
     ap.add_argument('paths', nargs='*', help='開く走行（.ecorun のフォルダー）')
@@ -151,6 +165,7 @@ def main(argv=None):
         except ImportError:
             run_in_browser(srv, url, 'pywebview が入っていないので、いつものブラウザで開いています（pip install -r requirements.txt）')
             return 0
+        set_app_id()
         win = webview.create_window(f'{TITLE} {__version__}', url, width=1400, height=900, min_size=(900, 600))
 
         def pick(start=None):
@@ -169,7 +184,8 @@ def main(argv=None):
         srv.store.picker = pick
         srv.store.raiser = raise_window
         STORAGE.mkdir(parents=True, exist_ok=True)
-        webview.start(gui='edgechromium', private_mode=False, storage_path=str(STORAGE))   # 窓を閉じるまで戻らない
+        webview.start(gui='edgechromium', private_mode=False, storage_path=str(STORAGE),   # 窓を閉じるまで戻らない
+                      icon=str(ICON) if ICON.is_file() else None)   # 渡さないと exe か pythonw.exe の絵（pywebview の winforms が使う）
         return 0
     finally:
         clear_running()
