@@ -1097,7 +1097,7 @@ function renderPaintControls(meta) {
   $('paintch').hidden = p.mode !== 'value';
   $('paintrange').hidden = p.mode === 'lap';
   $('markch').hidden = !p.marks;
-  $('decdot').checked = p.dotted; $('accring').checked = p.acc; $('markson').checked = p.marks; $('curinfo').checked = p.curinfo !== false;
+  $('decdot').checked = p.dotted; $('accring').checked = p.acc; $('markson').checked = p.marks; $('curinfo').checked = p.curinfo !== false; markPops();
   const r = p.ranges[rangeKey()] || [null, null];
   $('paintlo').value = r[0] === null ? '' : r[0];
   $('painthi').value = r[1] === null ? '' : r[1];
@@ -2534,4 +2534,40 @@ $('delline').onclick = async () => {
   const s = state.refSession;
   if (s && s.line_name && confirm(`線の版「${s.line_name}」を消しますか？（書き出しの線に戻ります）`)) lineRequest('delete', { course: s.course, name: s.line_name });
 };
+// ---------------------------------------------------------------- 押して開く小さな窓（枠の ⚙・上の帯の ▾。SP-10-57）
+// たまにしか変えない設定をしまう。枠（.pane）は中身が流れるので、窓をそのまま置くと枠の端で切れる。開いたときに画面へ固定して置き、
+// 下に入りきらなければ上へ開く。開けるのは1つだけ。外を押すか Esc で閉じ、中のボタン（線を直す・基準に合わせるなど）を押しても閉じる
+function placePop(d) {
+  const m = d.querySelector('.popmenu'), r = d.querySelector('summary').getBoundingClientRect();
+  m.style.maxHeight = 'none'; m.style.left = '0px'; m.style.top = '0px';
+  const w = m.offsetWidth, h = m.scrollHeight, below = innerHeight - r.bottom - 10, above = r.top - 10;
+  m.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + 'px';     // 左をそろえて右へ。画面の右端で入りきらなければ左へずらす
+  if (h <= below || below >= above) { m.style.top = (r.bottom + 4) + 'px'; m.style.maxHeight = below + 'px'; }
+  else { m.style.top = Math.max(6, r.top - 4 - Math.min(h, above)) + 'px'; m.style.maxHeight = above + 'px'; }
+}
+const openPops = () => [...document.querySelectorAll('details.pop[open]')];
+for (const d of document.querySelectorAll('details.pop')) {
+  d.addEventListener('toggle', () => {
+    if (!d.open) return;
+    for (const o of openPops()) if (o !== d) o.open = false;
+    placePop(d);
+  });
+  d.querySelector('.popmenu').addEventListener('click', (e) => { if (e.target.closest('button')) d.open = false; });
+}
+for (const id of ['recent', 'coursepick']) $(id).addEventListener('change', () => { $('openmore').open = false; });
+document.addEventListener('pointerdown', (e) => { for (const d of openPops()) if (!d.contains(e.target)) d.open = false; });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  for (const d of openPops()) { d.open = false; d.querySelector('summary').focus(); }
+});
+addEventListener('resize', () => openPops().forEach(placePop));
+document.addEventListener('scroll', (e) => { if (!(e.target.closest && e.target.closest('.popmenu'))) openPops().forEach(placePop); }, true);
+// ふだんと違う設定にしているときは ⚙ を青くする（しまった設定が効いているのに気づけるように）
+function markPops() {
+  $('lapopts').classList.toggle('has', state.mode !== 'app');
+  $('graphopts').classList.toggle('has', $('offline').checked || $('zerosec').checked || $('alignsel').value !== 'lap');
+  $('mapmore').classList.toggle('has', $('decdot').checked || $('accring').checked || $('markson').checked || $('placesel').value !== 'axis');
+}
+document.addEventListener('change', markPops);
+markPops();
 start();
