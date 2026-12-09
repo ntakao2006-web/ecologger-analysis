@@ -161,13 +161,58 @@ function renderTable() {
   paintSwatches();
 }
 
-// 選んでいる周の行の左端に、グラフの線の色を付ける
+// 選んでいる周の行の左端に、グラフの線の色を付け、行をその色で薄く塗る。基準の周は ★、比べる周（↑↓で送る周）は字を太く
 function paintSwatches() {
+  const sel = pickSel(), b = LapPick.base(sel, lapTimeOf), f = LapPick.focus(sel, lapTimeOf);
   for (const tr of $('sessions').querySelectorAll('tr[data-key]')) {
-    const k = tr.dataset.key, on = state.picked.has(k) && state.colors.has(k);
+    const k = tr.dataset.key, picked = state.picked.has(k), on = picked && state.colors.has(k);
     tr.firstChild.style.boxShadow = on ? `inset 3px 0 0 ${colorFor(k)}` : '';
+    tr.style.background = on ? `color-mix(in srgb, ${colorFor(k)} 18%, transparent)` : '';
+    tr.classList.toggle('picked', picked);
+    tr.classList.toggle('isbase', k === b);
+    tr.classList.toggle('isfocus', k === f);
+    const cb = tr.querySelector('input[type=checkbox]');
+    if (cb) cb.checked = picked;
+    const star = tr.querySelector('button.star');
+    if (star) {
+      star.textContent = k === b ? '★' : '☆';
+      star.title = k === b ? (state.ref ? '基準の周' : '基準の周（決めていないので、選んだ中で一番速い周）') : 'この周を基準にする（右クリックでも）';
+    }
   }
+  $('lapsclear').hidden = !state.picked.size;
 }
+
+// ---------------------------------------------------------------- 周の選び方（SP-10-56。決まりは web/lappick.js）
+const PICK_HELP = '行を押す：比べる周にする（基準はそのまま）\nCtrl＋押す・チェック：周を足す・外す（8周まで）\n★・右クリック：基準にする\n↑ ↓：比べる周を上・下の周へ送る';
+function pickSel() { return { picked: [...state.picked], ref: state.ref, focus: state.focus || null }; }
+function lapTimeOf(key) {
+  const i = key.lastIndexOf(':'), s = state.sessions.find((x) => x.id === key.slice(0, i));
+  const lap = s && lapsOf(s).find((x) => String(x.lap) === key.slice(i + 1));
+  return lap ? lap.time_s : Infinity;
+}
+// 選びの形 next にする。carry：{from, to} なら from の線の色を to に引き継ぐ（↑↓で送っても比べる周の色を変えない）
+function applyPick(next, carry) {
+  if (carry && carry.from && state.colors.has(carry.from)) state.colors.set(carry.to, state.colors.get(carry.from));
+  state.picked = new Set(next.picked);
+  for (const k of [...state.colors.keys()]) if (!state.picked.has(k)) state.colors.delete(k);
+  state.ref = next.ref; state.focus = next.focus;
+  paintSwatches();
+  Promise.resolve(renderPicked()).then(paintSwatches);
+}
+function pickFull() { status(`重ねられるのは${MAX_PICK}周までです（Ctrl を押さずに押すと、比べる周を入れ替えます）`, 'ng'); paintSwatches(); }
+function pickClick(key) { applyPick(LapPick.click(pickSel(), key, lapTimeOf)); }
+function pickToggle(key) { const n = LapPick.toggle(pickSel(), key); if (n) applyPick(n); else pickFull(); }
+function pickBase(key) { const n = LapPick.setBase(pickSel(), key, lapTimeOf); if (n) applyPick(n); else pickFull(); }
+function pickStep(dir) {
+  const order = [...$('sessions').querySelectorAll('tr[data-key]')].map((tr) => tr.dataset.key);
+  const r = LapPick.step(pickSel(), order, dir, lapTimeOf);
+  if (!r) return false;
+  applyPick(r.sel, r);
+  const tr = [...$('sessions').querySelectorAll('tr[data-key]')].find((x) => x.dataset.key === r.to);
+  if (tr) tr.scrollIntoView({ block: 'nearest' });
+  return true;
+}
+function pickClear() { applyPick({ picked: [], ref: '', focus: null }); }
 
 function groupBlock(g, best, named) {
   const block = el('div', { class: 'session' });
@@ -220,7 +265,7 @@ function lapTable(g, best, items) {
   const runCol = multi && !stintOn;
   const vals = state.lapView === 'val' ? lapValues(g.sessions, items) : null;
   const nsec = vals ? 0 : Math.max(0, ...items.map((it) => (it.x.sectors || []).length));
-  const head = el('tr', {}, el('th', {}, ''), el('th', {}, '周'));
+  const head = el('tr', {}, el('th', {}, ''), el('th', { class: 'star', title: PICK_HELP }, '★'), el('th', {}, '周'));
   if (runCol) head.append(el('th', { class: 'run', title: '走り出した日時' }, '走行'));
   head.append(el('th', {}, 'タイム'), el('th', { title: 'ベスト（同じコースの開いている走行の中で、測位の抜けた周を除く）との差' }, '差'));
   for (let i = 0; i < nsec; i++) head.append(el('th', {}, 'S' + (i + 1)));
@@ -285,15 +330,20 @@ function lapRow({ s, x }, best, nsec, vals, runCol) {
   const key = `${s.id}:${x.lap}`;
   const cb = el('input', { type: 'checkbox', 'aria-label': `${shortWhen(s.t0_utc)} の ${x.lap}周目を選ぶ` });
   cb.checked = state.picked.has(key);
-  cb.onchange = () => {
-    if (cb.checked && state.picked.size >= MAX_PICK) { cb.checked = false; status(`重ねられるのは${MAX_PICK}周までです`, 'ng'); return; }
-    if (cb.checked) state.picked.add(key); else { state.picked.delete(key); state.colors.delete(key); }
-    Promise.resolve(renderPicked()).then(paintSwatches);
-  };
+  cb.onchange = () => pickToggle(key);
+  const star = el('button', { type: 'button', class: 'star', 'aria-label': `${shortWhen(s.t0_utc)} の ${x.lap}周目を基準にする` }, '☆');
+  star.onclick = () => pickBase(key);
   const isBest = best && !x.gap && Math.abs(x.time_s - best.lap) < 0.0005;
   const row = el('tr', { class: isBest ? 'best' : '', 'data-key': key },
     el('td', {}, cb),
+    el('td', { class: 'star' }, star),
     el('td', { class: 'num' }, String(x.lap)));
+  // 行を押す：比べる周にする（基準はそのまま）。Ctrl を押しながらで足す・外す。右クリックで基準に（SP-10-56）
+  row.onclick = (e) => {
+    if (e.target === cb || e.target === star || window.getSelection().toString()) return;   // 字を選んで写しているときは選び直さない
+    if (e.ctrlKey || e.metaKey) pickToggle(key); else pickClick(key);
+  };
+  row.oncontextmenu = (e) => { e.preventDefault(); pickBase(key); };
   if (runCol) row.append(el('td', { class: 'run', title: s.title }, shortWhen(s.t0_utc)));
   row.append(el('td', { class: 'num time' }, lapTime(x.time_s)),
     el('td', { class: 'num diff' }, best ? gap(x.time_s - best.lap) : ''));
@@ -2047,6 +2097,8 @@ function swapSession(oldId, path) {
     const nk = now.id + k.slice(oldId.length);
     state.picked.add(nk);
     if (state.colors.has(k)) state.colors.set(nk, state.colors.get(k));
+    if (state.ref === k) state.ref = nk;
+    if (state.focus === k) state.focus = nk;
   }
   closeSession(oldId).then(() => { renderPicked(); status(`動画つきに切り替えました：${now.title}`, 'ok'); });
 }
@@ -2309,7 +2361,21 @@ $('lapstint').onchange = () => {
 };
 renderLapView();
 for (const r of document.querySelectorAll('input[name=xaxis]')) r.onchange = () => { state.xaxis = r.value; renderPicked(); };
-$('refsel').onchange = (e) => { state.ref = e.target.value; renderPicked(); };
+$('refsel').onchange = (e) => { state.ref = e.target.value; Promise.resolve(renderPicked()).then(paintSwatches); };
+$('lapsclear').onclick = pickClear;
+// ↑ ↓ で比べる周を表の上・下の周へ送る（SP-10-56）。字を打つ欄・選ぶ欄・仕切りの上、窓・一覧が開いているとき、
+// 線やコース図・区間を直しているとき、地図の「ずらす」で走行を選んでいるとき（矢印で線を動かす）は除く
+document.addEventListener('keydown', (e) => {
+  const dir = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (!dir || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  const t = e.target;
+  if (t && ((t.tagName === 'INPUT' && t.type !== 'checkbox') || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ||
+            (t.classList && t.classList.contains('gutter')))) return;
+  if (document.querySelector('dialog[open]') || state.outedit || state.draft || state.secdraft || state.shiftSid) return;
+  if ($('lrpick').open || document.querySelector('.chanpick[open]') || !state.sessions.length) return;
+  e.preventDefault();
+  pickStep(dir);
+});
 // 区間の頭で差を0にするか（ふだんは切。選び直しは覚える）
 try { $('zerosec').checked = localStorage.getItem('zerosec') === '1'; } catch (e) { $('zerosec').checked = false; }
 // そろえる所・点の置き方（SP-10-16。選び直しは覚える）

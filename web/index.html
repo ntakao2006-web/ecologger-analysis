@@ -49,6 +49,7 @@
       <select id="lapsort" aria-label="周の並べ方" title="走った順：上が古い周・下が新しい周。速い順：タイムの速い周を上に（スティントで分けているときは、スティントの中で）"><option value="time">走った順</option><option value="fast">速い順</option></select>
       <label class="chk" title="スティント（ピットで止まるまで続けて走った周）ごとに見出しの行を入れて分けます。走行が変わるか、ベストの2倍より遅い周（止まった周）か、前の周から30秒より空いた周で分けます"><input type="checkbox" id="lapstint"> スティント</label>
       <span class="grow"></span>
+      <button id="lapsclear" class="pbtn" type="button" hidden title="選んでいる周をすべて外します">すべて外す</button>
       <button id="lapsfold" class="pbtn" type="button" title="周の一覧を閉じて、ほかの枠を広げる（左端の細い帯を押すと開く）">◂</button><button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button></div>
     <div id="message" class="message" hidden></div>
     <div id="sessions"><p class="empty">「走行を開く…」で、走行のフォルダー（名前が .ecorun で終わるもの）を選びます。別の日の走行も続けて開けます。</p></div>
@@ -72,7 +73,7 @@
       <button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button>
     </div>
     <div id="legend" class="legend"></div>
-    <p id="graphEmpty" class="empty">周の表で周を選ぶと、ここに重ねて出します（8周まで）。2周以上選ぶと、基準の周とのタイムの差も出します。</p>
+    <p id="graphEmpty" class="empty">周の表の行を押すと、その周をここに出します。続けて別の行を押すと、はじめの周を基準（★）に、押した周を重ねてタイムの差も出します（↑ ↓ で比べる周を上下の周へ送れます）。3周以上を重ねるときは Ctrl を押しながら押します（8周まで）。★か右クリックで基準を替えます。</p>
     <div id="plots" class="plots"></div>
   </section>
   <section class="pane video" data-pane="video">
@@ -241,6 +242,7 @@
 </dialog>
 <script src="sync.js"></script>
 <script src="summary.js"></script>
+<script src="lappick.js"></script>
 <script src="chart.js"></script>
 <script src="map.js"></script>
 <script src="outedit.js"></script>

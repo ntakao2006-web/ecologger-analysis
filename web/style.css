@@ -50,7 +50,7 @@ select { max-width: 260px; }
 .ltabs .pbtn:disabled, .pbtn[data-hide]:disabled { opacity: .35; cursor: default; }
 .pane { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 0; min-width: 0; overflow: auto; }
 .pane h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
-.laps .phead { margin-bottom: 6px; }
+.laps .phead { margin-bottom: 6px; position: sticky; top: -10px; z-index: 2; background: var(--panel); padding: 10px 0 4px; margin-top: -10px; }   /* 周を ↑↓ で送って一覧が流れても、見出し（すべて外す）は残す（SP-10-56） */
 .laps .phead h2 { margin: 0; }
 .phead { user-select: none; }
 .phead h2 { cursor: grab; }
@@ -120,6 +120,15 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .laptable tbody tr:nth-child(even) { background: var(--row); }
 .laptable tr.best { background: var(--best); }
 .laptable tr.best .time { font-weight: 700; }
+/* 周の選び方（SP-10-56）：行を押して選ぶ。選んだ行はその周の線の色で薄く塗り（app.js の paintSwatches）、基準の周に ★、比べる周は字を太く */
+.laptable tr[data-key] { cursor: pointer; user-select: none; }
+.laptable tr[data-key]:hover td { background: rgba(127, 127, 127, 0.12); }
+.laptable tr.isfocus td.num, .laptable tr.isbase td.num { font-weight: 700; }
+.laptable th.star { width: 16px; text-align: center; cursor: help; }
+.laptable td.star { padding: 0; text-align: center; }
+.laptable button.star { border: none; background: none; padding: 0 2px; font-size: 13px; line-height: 1; color: var(--muted); opacity: 0; cursor: pointer; }
+.laptable tr:hover button.star, .laptable tr.picked button.star, .laptable button.star:focus-visible { opacity: 0.6; }
+.laptable tr.isbase button.star { opacity: 1; color: var(--warn); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .diff { color: var(--muted); }
 .sbest { color: var(--sbest); font-weight: 700; }
