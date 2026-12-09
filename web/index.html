@@ -36,6 +36,7 @@
   <button id="courseclose" type="button" hidden>コースを閉じる</button>
   <div class="ltabs" id="ltabs" role="tablist" aria-label="配置（見るものごとの枠の並べ方）"></div>
   <button id="reportbtn" type="button" title="いま選んでいる周・基準の周・区間の線のまま、コース図・速さとタイムの差・まとめ・伸びしろ・区間・周の表を A4 横1枚にまとめます。印刷か PDF に出せます">レポート</button>
+  <button id="keysbtn" type="button" class="pbtn" title="キーの操作の一覧（? のキーでも）" aria-label="キーの操作の一覧">?</button>
   <span class="grow"></span>
   <span id="status" class="status">つないでいます…</span>
 </header>
@@ -245,6 +246,31 @@
     <button id="nccancel" type="button">やめる</button>
     <button id="ncsave" type="button" class="primary">作る</button>
   </div>
+</dialog>
+<dialog id="keysdlg" class="calcdlg keysdlg" aria-labelledby="keystitle">
+  <h3 id="keystitle">キーの操作</h3>
+  <table class="keys">
+    <tr><th colspan="2">周の表</th></tr>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>比べる周を、表の上・下の周へ送る（基準の周はそのまま）</td></tr>
+    <tr><td>行を押す</td><td>比べる周にする（基準の周はそのまま）</td></tr>
+    <tr><td><kbd>Ctrl</kbd>＋行を押す</td><td>周を足す・外す（8周まで）</td></tr>
+    <tr><td>右クリック・★</td><td>その周を基準にする</td></tr>
+    <tr><th colspan="2">カーソル（グラフ・コース図・動画・G がそろって動く）</th></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>カーソルを送る（距離なら 5 m、時間なら 0.2 秒）</td></tr>
+    <tr><td><kbd>Shift</kbd>＋<kbd>←</kbd> <kbd>→</kbd></td><td>大きく送る（距離なら 50 m、時間なら 2 秒）</td></tr>
+    <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>基準の周の頭・終わりへ</td></tr>
+    <tr><td><kbd>Space</kbd></td><td>動画を再生・止める</td></tr>
+    <tr><th colspan="2">画面</th></tr>
+    <tr><td><kbd>1</kbd>〜<kbd>4</kbd></td><td>配置のタブを切り替える（左から「全部」「動画とG」「動画とコース図」「グラフとコース図」）</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>大きくした枠・開いた ⚙ の窓・この一覧を閉じる</td></tr>
+    <tr><td><kbd>?</kbd></td><td>この一覧</td></tr>
+    <tr><th colspan="2">グラフ・コース図の上</th></tr>
+    <tr><td>ホイール</td><td>拡大・縮小</td></tr>
+    <tr><td>ドラッグ</td><td>動かす（グラフで <kbd>Shift</kbd>＋ドラッグは範囲に寄る、コース図で <kbd>Shift</kbd>＋ドラッグは2点の距離）</td></tr>
+    <tr><td>ダブルクリック</td><td>全体に戻す</td></tr>
+  </table>
+  <p class="note">字を打つ欄・選ぶ欄の上や、線・コース図・区間を直しているとき、コース図の「ずらす」で走行を選んでいるときは、矢印と数字のキーはそちらの操作になります。</p>
+  <div class="row end"><span class="grow"></span><button id="keysclose" type="button" class="primary">閉じる</button></div>
 </dialog>
 <dialog id="putdlg" class="calcdlg" aria-labelledby="puttitle">
   <h3 id="puttitle">本体へ入れる</h3>

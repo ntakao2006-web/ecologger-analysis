@@ -375,6 +375,13 @@ const Chart = (() => {
       if (x < view[0] || x > view[1]) { const span = view[1] - view[0]; setView(x - span / 2, x + span / 2); } else draw();
     },
     cursor() { return cursorX; },
+    // カーソルを送れる範囲 [頭, 終わり]：基準の周の横軸の頭から終わりまで（キーで送るとき。SP-10-59）。何も出していなければ null
+    span() {
+      if (!data) return null;
+      const r = data.laps.find((l) => l.ref), a = r && xs(r);
+      const ok = a && a.filter((v) => v !== null && v !== undefined);
+      return ok && ok.length ? [ok[0], ok[ok.length - 1]] : fullRange();
+    },
     // 区間の線の位置（横軸の値）を描く
     setMarks(list) { marks = list || []; if (data && root) draw(); },
     // 区間の頭で差を0にするか

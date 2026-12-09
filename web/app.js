@@ -2363,19 +2363,54 @@ renderLapView();
 for (const r of document.querySelectorAll('input[name=xaxis]')) r.onchange = () => { state.xaxis = r.value; renderPicked(); };
 $('refsel').onchange = (e) => { state.ref = e.target.value; Promise.resolve(renderPicked()).then(paintSwatches); };
 $('lapsclear').onclick = pickClear;
-// ↑ ↓ で比べる周を表の上・下の周へ送る（SP-10-56）。字を打つ欄・選ぶ欄・仕切りの上、窓・一覧が開いているとき、
-// 線やコース図・区間を直しているとき、地図の「ずらす」で走行を選んでいるとき（矢印で線を動かす）は除く
-document.addEventListener('keydown', (e) => {
-  const dir = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-  if (!dir || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+// ---------------------------------------------------------------- キーの操作（SP-10-56・SP-10-59）。一覧は ? で出す
+//   ↑ ↓          比べる周を表の上・下の周へ送る
+//   ← →          カーソルを送る（距離なら 5 m・時間なら 0.2 秒。Shift を押しながらで 10 倍）。動画・コース図・G も付いてくる
+//   Home・End    カーソルを基準の周の頭・終わりへ
+//   1〜4         配置のタブを切り替える（左から）
+//   ?            キーの一覧
+// 字を打つ欄・選ぶ欄・仕切りの上、窓・一覧が開いているとき、線やコース図・区間を直しているとき（数字は道具・矢印は線）、
+// 地図の「ずらす」で走行を選んでいるとき（矢印で線を動かす）は効かない。動画のシークバーをつかんでいるときの ← → は動画の1秒（video.js）
+const CUR_STEP = { dist: 5, time: 0.2 };
+function keysBlocked(e) {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return true;
   const t = e.target;
-  if (t && ((t.tagName === 'INPUT' && t.type !== 'checkbox') || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ||
-            (t.classList && t.classList.contains('gutter')))) return;
-  if (document.querySelector('dialog[open]') || state.outedit || state.draft || state.secdraft || state.shiftSid) return;
-  if ($('lrpick').open || document.querySelector('.chanpick[open]') || !state.sessions.length) return;
-  e.preventDefault();
-  pickStep(dir);
+  // チェック・丸の選び（距離｜時間など）を押したあとも効かせる（丸の選びは矢印で選び直さず、カーソルを送る）
+  if (t && ((t.tagName === 'INPUT' && t.type !== 'checkbox' && t.type !== 'radio') || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ||
+            (t.classList && t.classList.contains('gutter')))) return true;
+  if (document.querySelector('dialog[open]') || state.outedit || state.draft || state.secdraft || state.shiftSid) return true;
+  return $('lrpick').open || !!document.querySelector('.chanpick[open]');
+}
+function cursorTo(v) { stopCursorPlay(); Chart.pin(v); setCursors(v); VideoPane.cursor(v, 'pin'); }
+function cursorStep(dir, big) {
+  const sp = Chart.span(), now = Chart.cursor();
+  if (!sp) return false;
+  const step = CUR_STEP[state.x === 'time' ? 'time' : 'dist'] * (big ? 10 : 1);
+  cursorTo(now === null || now === undefined ? sp[0] : Math.min(sp[1], Math.max(sp[0], now + dir * step)));
+  return true;
+}
+document.addEventListener('keydown', (e) => {
+  if (keysBlocked(e)) return;
+  const k = e.key;
+  if (k === '?' || (e.code === 'Slash' && e.shiftKey)) { e.preventDefault(); showKeys(); return; }   // JIS・US とも Shift＋/ の所
+  if ((k === 'ArrowUp' || k === 'ArrowDown') && !e.shiftKey) {
+    if (!state.sessions.length) return;
+    e.preventDefault(); pickStep(k === 'ArrowUp' ? -1 : 1); return;
+  }
+  if (k === 'ArrowLeft' || k === 'ArrowRight') { if (cursorStep(k === 'ArrowLeft' ? -1 : 1, e.shiftKey)) e.preventDefault(); return; }
+  if ((k === 'Home' || k === 'End') && !e.shiftKey) {
+    const sp = Chart.span();
+    if (sp) { e.preventDefault(); cursorTo(k === 'Home' ? sp[0] : sp[1]); }
+    return;
+  }
+  if (/^[1-9]$/.test(k) && !e.shiftKey) {
+    const tab = document.querySelectorAll('#ltabs .ltab')[+k - 1];
+    if (tab) { e.preventDefault(); tab.click(); }
+  }
 });
+function showKeys() { if (!$('keysdlg').open) $('keysdlg').showModal(); }
+$('keysbtn').onclick = showKeys;
+$('keysclose').onclick = () => $('keysdlg').close();
 // 区間の頭で差を0にするか（ふだんは切。選び直しは覚える）
 try { $('zerosec').checked = localStorage.getItem('zerosec') === '1'; } catch (e) { $('zerosec').checked = false; }
 // そろえる所・点の置き方（SP-10-16。選び直しは覚える）

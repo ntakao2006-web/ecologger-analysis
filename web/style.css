@@ -381,3 +381,12 @@ details.pop[open] > summary, details.pop.has > summary { color: var(--accent); b
 .popmenu button { font-size: 12px; padding: 2px 10px; }
 .popmenu input[type=number] { width: 88px; font: inherit; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--text); }
 .popmenu .note { margin: 2px 0 0; white-space: normal; }
+
+/* キーの操作の一覧（SP-10-59） */
+.keysdlg { max-width: 560px; }
+table.keys { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.keys th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 10px 0 3px; border-bottom: 1px solid var(--line); }
+table.keys td { padding: 3px 12px 3px 0; vertical-align: top; }
+table.keys td:first-child { white-space: nowrap; }
+kbd { display: inline-block; min-width: 1.4em; padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+  font: 12px/1.5 inherit; text-align: center; background: var(--bg); }
