@@ -341,7 +341,8 @@ const Chart = (() => {
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = cv.getBoundingClientRect(), x = xval(e.clientX - r.left, r.width);
-      const k = e.deltaY > 0 ? 1.25 : 0.8;
+      const k = WheelZoom.factor(e);   // 回した量に合わせて（タッチパッドで寄りすぎないように。SP-10-60）
+      if (k === 1) return;
       setView(x - (x - view[0]) * k, x + (view[1] - x) * k);
     }, { passive: false });
     cv.addEventListener('dblclick', () => { view = fullRange(); draw(); });

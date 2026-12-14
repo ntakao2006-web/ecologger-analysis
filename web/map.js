@@ -1083,7 +1083,9 @@ const CourseMap = (() => {
       e.preventDefault();
       const r = cv.getBoundingClientRect();
       const [x, y] = U(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
-      const span = Math.max(20, view.span * (e.deltaY > 0 ? 1.25 : 0.8)), f = span / view.span;   // 寄りきったら中心も動かさない
+      const k = WheelZoom.factor(e);   // 回した量に合わせて（タッチパッドで寄りすぎないように。SP-10-60）
+      if (k === 1) return;
+      const span = Math.max(20, view.span * k), f = span / view.span;   // 寄りきったら中心も動かさない
       view.span = span;
       view.cx = x + (view.cx - x) * f; view.cy = y + (view.cy - y) * f;
       draw();
