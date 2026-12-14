@@ -208,6 +208,14 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .pval { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; color: var(--text); }
 .map { display: flex; flex-direction: column; }
 .mapcv { flex: 1; min-height: 0; width: 100%; display: block; cursor: pointer; }
+/* 地図の右下の ＋ − ⛶（SP-10-61。タッチパッドに頼らずポチポチ寄せる。下の出典の字にかからない高さ） */
+.mapwrap { flex: 1; min-height: 0; position: relative; display: flex; }
+.mapzoom { position: absolute; right: 8px; bottom: 24px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.mapzoom button { width: 30px; height: 30px; padding: 0; border: none; border-radius: 0; font-size: 18px; line-height: 1; }
+.mapzoom button + button { border-top: 1px solid var(--line); }
+.mapzoom button:hover { color: var(--accent); }
+.mapzoom #mapzfit { font-size: 15px; }
+#mapEmpty:not([hidden]) ~ .mapwrap .mapzoom { display: none; }
 .map.editing .mapcv { cursor: crosshair; }
 /* グラフの段の見出しの断り書き（SP-10-15） */
 .pnote { color: var(--muted); font-size: 11px; margin-left: 6px; }

@@ -1152,6 +1152,13 @@ const CourseMap = (() => {
     // 画面の上の位置（clientX, clientY）。試しに押す所を決めるため
     toScreen(lat, lon) { const r = cv.getBoundingClientRect(); const [px, py] = P(...toXY(lat, lon), r.width, r.height); return [r.left + px, r.top + py]; },
     redraw() { draw(); },
+    // 地図の右下の ＋ − ⛶（SP-10-61）。k は見えている幅に掛ける数（1 より小さいと寄る）。図の真ん中を中心に（車を追っていれば車のまま）
+    zoomBy(k) {
+      if (!data || !data.origin || !view) return;
+      view.span = Math.max(20, view.span * k); draw();
+    },
+    // 全体を見る（図のダブルクリックと同じ。車を追うのは外れる）
+    fitAll() { if (!data || !data.origin) return; if (follow) setFollow(false, true); fit(); draw(); },
     clear() { data = null; cursor = null; hover = null; if (cv) { const [g, w, h] = size(); g.clearRect(0, 0, w, h); } },
   };
 })();

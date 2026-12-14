@@ -2467,6 +2467,13 @@ $('photo').onchange = () => { try { localStorage.setItem('photo', $('photo').che
 try { $('outline').checked = localStorage.getItem('outline') !== '0'; } catch (e) { $('outline').checked = true; }
 $('outline').onchange = () => { try { localStorage.setItem('outline', $('outline').checked ? '1' : '0'); } catch (e) { /* 覚えなくてよい */ } loadOutline(); };
 new ResizeObserver(() => CourseMap.redraw()).observe($('mapcv'));
+// 地図の右下の ＋ − ⛶（SP-10-61）。押すたびに 1.5 倍ずつ
+const MAP_STEP = 1.5;
+$('mapzin').onclick = () => CourseMap.zoomBy(1 / MAP_STEP);
+$('mapzout').onclick = () => CourseMap.zoomBy(MAP_STEP);
+$('mapzfit').onclick = () => CourseMap.fitAll();
+// 押してもボタンに居残らない（居残ると、続けて押す Space が動画の再生でなくボタンを押し直してしまう）
+for (const id of ['mapzin', 'mapzout', 'mapzfit']) $(id).onmousedown = (e) => e.preventDefault();
 Sync.init({ x: () => state.x, align: () => state.align, heads: splitHeads });
 VideoPane.init($('vbox'), {
   x: () => state.x, color: colorFor, rate: () => +$('vrate').value,

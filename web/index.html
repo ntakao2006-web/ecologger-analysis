@@ -199,7 +199,14 @@
       <p id="oehelp" class="note"></p>
     </div>
     <p id="mapEmpty" class="empty">周を選ぶと、走った線を描きます。図を押すと、グラフのカーソルがその場所へ動きます。</p>
-    <canvas id="mapcv" class="mapcv"></canvas>
+    <div class="mapwrap">
+      <canvas id="mapcv" class="mapcv"></canvas>
+      <div class="mapzoom" role="group" aria-label="地図の大きさ">
+        <button id="mapzin" type="button" title="寄る（ホイール・タッチパッドでも）" aria-label="寄る">＋</button>
+        <button id="mapzout" type="button" title="引く（ホイール・タッチパッドでも）" aria-label="引く">−</button>
+        <button id="mapzfit" type="button" title="全体を見る（図のダブルクリックでも）。車を追っていたら外れます" aria-label="全体を見る">⛶</button>
+      </div>
+    </div>
   </section>
   <section class="pane gpane" data-pane="g">
     <div class="gbar phead">
