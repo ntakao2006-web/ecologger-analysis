@@ -18,6 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import mp4
+
 FORMAT = 'ecorun'
 VERSIONS = {1}
 GNSS_COLUMNS = ['t', 'lat', 'lon', 'alt_m', 'speed_kmh', 'heading_deg', 'sats', 'hacc_m']
@@ -25,6 +27,7 @@ NAME = re.compile(r'^[A-Za-z0-9_]+$')
 SLACK_S = 1.0     # 周の時刻が、チャンネルの範囲からこれだけ外れるのは許す
 CACHE_VERSION = 1  # 覚えた表の形を変えたら上げる
 CACHE_KEEP = 20    # 覚えておく表の数（古いものから消す）
+REACH_S = 3.0      # 動画の sync の端から、ファイルの頭・終わりまでこれだけ離れていれば延ばす（reach_ends）
 
 
 class SessionError(Exception):
@@ -140,6 +143,27 @@ def video_seconds(sync, t):
     if not sync or t < ts[0] or t > ts[-1]:
         return None
     return float(np.interp(t, ts, [p[0] for p in sync]))
+
+
+def reach_ends(sync, length):
+    """sync を動画ファイルの頭（0秒）と終わり（length 秒）まで延ばす（足す点の t は sync の傾きで延ばす）。
+
+    ロガーの sync は約1秒おきの点なので、最後の点がファイルの終わりより1秒近く手前で終わる。そのままだと、
+    10分ごとの章の切れ目の前後1秒ほどが「動画が無い所」になり、再生がそこで止まっていた（SP-10-63）。
+    length が分からない・sync の端から REACH_S より離れているときは延ばさない（その分は本当に合わせていない所）。
+    """
+    if len(sync) < 2:
+        return sync
+    (v0, t0), (v1, t1) = sync[0], sync[-1]
+    if v1 <= v0:
+        return sync
+    k = (t1 - t0) / (v1 - v0)
+    out = [list(p) for p in sync]
+    if 1e-3 < v0 <= REACH_S:
+        out.insert(0, [0.0, t0 - v0 * k])
+    if length is not None and 1e-3 < length - v1 <= REACH_S:
+        out.append([float(length), t1 + (length - v1) * k])
+    return out
 
 
 def session_time(sync, video_s):
@@ -260,5 +284,6 @@ def load(path, cache=None):
             gnss = dict(zip(gh, gc))
     if problems:
         raise SessionError(problems)
+    videos = [dict(v, sync=reach_ends(v['sync'], mp4.duration(safe_file(root, v['file'])))) for v in meta['videos']]
     return Session(path=root, meta=meta, t=cols[0], channels=dict(zip(names, cols[1:])), gnss=gnss,
-                   laps=meta['laps'], videos=meta['videos'])
+                   laps=meta['laps'], videos=videos)

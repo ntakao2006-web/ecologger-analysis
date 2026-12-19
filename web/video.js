@@ -184,12 +184,13 @@ const VideoPane = (() => {
     if (!playing) return;
     const [a, b] = slots;
     const lapA = lapOf(a);
+    // 動画の切れ目（sync の最後の点）まで来たら、次の動画へ移って続ける。動画がまだ流れていても移る
+    // （sync がファイルの終わりより手前で終わっていると、流れたまま周の秒が出せなくなり、周の終わりと取り違えて止まっていた。SP-10-63）
+    if (lapA && a.seg && !a.busy && (a.video.ended || a.video.currentTime >= a.seg._v[a.seg._v.length - 1] - 0.05)) {
+      const next = (lapA.video || []).find((v) => v.from > a.seg.from);
+      if (next) { setTime(a, next, videoSec(next, next.from)); a.video.play().catch(() => {}); raf = requestAnimationFrame(tick); return; }
+    }
     if (!lapA || !a.seg || a.video.paused || a.video.ended) {
-      // 動画の切れ目なら、次の動画へ移って続ける
-      if (lapA && a.seg && (a.video.ended || a.video.currentTime >= a.seg._v[a.seg._v.length - 1] - 0.05)) {
-        const next = (lapA.video || []).find((v) => v.from > a.seg.from);
-        if (next) { setTime(a, next, videoSec(next, next.from)); a.video.play().catch(() => {}); raf = requestAnimationFrame(tick); return; }
-      }
       if (!a.video.paused || a.busy) { raf = requestAnimationFrame(tick); return; }
       stop(); return;
     }
