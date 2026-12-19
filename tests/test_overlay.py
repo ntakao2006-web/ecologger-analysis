@@ -116,6 +116,33 @@ class CompareTest(unittest.TestCase):
         ax = np.where((t > 4) & (t < 4.2), -0.5, 0.0)                  # −0.25 G を下回るのが0.2秒だけ：ブレーキにしない
         self.assertEqual(overlay.brakes(t, ax=ax), [])
 
+    def test_brakes_from_pressure(self):
+        t = np.arange(0, 10, 0.01)
+        p = 0.3 * np.sin(t * 40)                                          # 踏んでいないときの揺れ（0.5 bar の内）
+        p += np.interp(t, [2.0, 2.2, 2.5, 2.55, 2.6, 2.8, 3.0], [0, 50, 50, 1.0, 50, 50, 0])   # 途中で 1 bar まで抜いても1回
+        p += np.interp(t, [5.0, 5.15, 5.3], [0, 1.5, 0])                  # 2 bar を越えない当て：ブレーキにしない
+        p += np.interp(t, [7.0, 7.1, 7.4, 7.45, 7.65, 7.7, 8.0], [0, 20, 20, 0, 0, 20, 0])   # 0.2秒抜いて踏み直す：1回
+        p += np.interp(t, [8.8, 8.9, 9.2, 9.3], [0, 20, 20, 0])           # 0.8秒あけて踏み直す：別の1回
+        sw = (t > 2.05) & (t < 2.9)
+        got = [(round(a, 2), round(c, 2)) for a, c in overlay.brakes(t, brake=sw, press=p)]
+        self.assertEqual(len(got), 3)
+        self.assertAlmostEqual(got[1][0], 7.0, delta=0.03)
+        self.assertAlmostEqual(got[1][1], 8.0, delta=0.03)
+        self.assertAlmostEqual(got[2][0], 8.8, delta=0.03)
+        self.assertAlmostEqual(got[0][0], 2.0, delta=0.02)                # 踏み始め・離した所は 0.5 bar の所（スイッチより圧が先）
+        self.assertAlmostEqual(got[0][1], 3.0, delta=0.02)
+        # 圧が一度も 2 bar を越えない記録（センサーをつないでいない）は ON/OFF を使う
+        self.assertEqual([(round(a, 2), round(c, 2)) for a, c in overlay.brakes(t, brake=sw, press=np.zeros(len(t)))],
+                         [(2.06, 2.9)])
+
+    def test_throttle_open(self):
+        t = np.arange(0, 10, 0.01)
+        thr = np.where((t > 4) & (t < 6), 100.0, 0.0)
+        thr[(t > 2.1) & (t < 2.2)] = 80.0                                  # ヒール・アンド・トウの空ぶかし：短いので開けたままではない
+        self.assertFalse(overlay.throttle_open(t, thr, 2.0, 3.0))
+        self.assertTrue(overlay.throttle_open(t, thr, 4.5, 4.8))
+        self.assertFalse(overlay.throttle_open(t, None, 4.5, 4.8))
+
     def test_chosen_reference_and_no_gnss(self):
         r = overlay.compare(self.items(), ['Speed'], ref=2)
         self.assertEqual(r['ref'], 2)

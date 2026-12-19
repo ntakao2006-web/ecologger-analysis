@@ -28,7 +28,15 @@ ACCEL_SMOOTH_S = 0.2      # 前後Gをならす幅（IMU の細かい揺れで�
 EXTREME_SMOOTH_S = 0.5    # 極大・極小を拾う前にならす幅
 EXTREME_SWING = 0.08      # 極大・極小とみなす戻りの大きさ（周の中の 2〜98% の幅に対する割合）
 EDGE_S = 0.5              # 周の頭と終わりのこの秒の中の極大・極小は捨てる（線を越えた所はコーナーではない）
-BRAKE_CHANNELS = ('Brake', 'BrakeOn')   # ブレーキの ON/OFF のチャンネル（あればこちらで踏み始めを拾う）
+BRAKE_CHANNELS = ('Brake', 'BrakeOn')   # ブレーキの ON/OFF のチャンネル（圧が無ければこちらで踏み始めを拾う）
+PRESS_CHANNELS = ('BrakePress',)        # ブレーキの圧（bar）のチャンネル（あればいちばん先に使う）
+BRAKE_ON_BAR, BRAKE_OFF_BAR = 2.0, 0.5  # 圧が 2 bar を越えた所を1回のブレーキとし、その前後で 0.5 bar を越えた・下回った所を
+                                        # 踏み始め・離した所にする（踏んでいないときの圧の揺れは 0.4 bar の内。2026-12-19 富士）
+BRAKE_REAPPLY_S = 0.5     # 圧を抜いてからこの秒より早く踏み直したものは、続けて1回のブレーキにする
+THROTTLE_CHANNELS = ('Pedal', 'Throttle')   # アクセル（%）のチャンネル
+OPEN_THROTTLE = 50.0      # ブレーキのあいだのアクセルの中央値がこれ以上なら「アクセルを開けたままの踏み」
+                          # （直線でブレーキを確かめる・ピストンを送り出す踏み。区間の線には使わないが、印には残す）
+BRAKE_INPUTS = (*PRESS_CHANNELS, *BRAKE_CHANNELS, *THROTTLE_CHANNELS)
 G_STEP_S = 0.1           # 摩擦円の点の間隔（SP-10-14）
 
 
@@ -117,7 +125,7 @@ def _values(s_obj, m, names, calc):
     for c in dict.fromkeys(n for n in names if n):
         if c in s_obj.channels:
             out[c] = np.asarray(s_obj.channels[c], float)[m]
-        elif c not in BRAKE_CHANNELS:
+        elif c not in BRAKE_INPUTS:
             rest.append(c)
     if calc and rest and m.any():
         vals, why = calc(s_obj, m, rest)
@@ -145,8 +153,37 @@ def _runs(flag):
     return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)))
 
 
-def brakes(t, ax=None, brake=None):
-    """ブレーキの踏み始めと離した所の時刻 [(on, off)]。brake（ON/OFF）があればそれ、無ければ前後G（g）で拾う"""
+def _spans(t, x, on, edge, hold):
+    """x が on を越えた所（hold 秒以上続いたもの）ごとに、その前後で x が edge を越えている所の (始まり, 終わり) の時刻"""
+    out = []
+    after = -1
+    for i, j in _runs(x > on):
+        if i <= after or t[j - 1] - t[i] < hold:
+            continue
+        start = i                                   # 始まり＝そこから戻って edge を下回る最後の所
+        while start > after + 1 and x[start - 1] > edge:
+            start -= 1
+        back = np.flatnonzero(x[j:] < edge)
+        k = j + int(back[0]) if len(back) else len(t) - 1
+        out.append((float(t[start]), float(t[k])))
+        after = k
+    return out
+
+
+def brakes(t, ax=None, brake=None, press=None):
+    """ブレーキの踏み始めと離した所の時刻 [(on, off)]。圧（press、bar）があればそれ、無ければ ON/OFF（brake）、
+    それも無ければ前後G（ax、g）で拾う。圧は BRAKE_REAPPLY_S より早い踏み直しをつなぐ。
+    圧のチャンネルがあっても、その中で一度も BRAKE_ON_BAR を越えなければ（センサーをつないでいなかった記録など）次のものを使う"""
+    if press is not None:
+        p = np.nan_to_num(np.asarray(press, float))
+        if (p > BRAKE_ON_BAR).any():
+            out = []
+            for on, off in _spans(t, p, BRAKE_ON_BAR, BRAKE_OFF_BAR, 0.0):
+                if out and on - out[-1][1] < BRAKE_REAPPLY_S:
+                    out[-1] = (out[-1][0], off)
+                else:
+                    out.append((on, off))
+            return out
     out = []
     if brake is not None:
         b = np.nan_to_num(np.asarray(brake, float)) > 0.5
@@ -156,19 +193,21 @@ def brakes(t, ax=None, brake=None):
         return out
     if ax is None:
         return out
-    a = _smooth(t, ax, ACCEL_SMOOTH_S)
-    after = -1
-    for i, j in _runs(a < BRAKE_ON_G):
-        if i <= after or t[j - 1] - t[i] < BRAKE_HOLD_S:
-            continue
-        start = i                                   # 踏み始め＝そこから戻って −0.05 G を上回る最後の所
-        while start > after + 1 and a[start - 1] < BRAKE_OFF_G:
-            start -= 1
-        back = np.flatnonzero(a[j:] > BRAKE_OFF_G)
-        k = j + int(back[0]) if len(back) else len(t) - 1
-        out.append((float(t[start]), float(t[k])))
-        after = k
-    return out
+    return _spans(t, -_smooth(t, ax, ACCEL_SMOOTH_S), -BRAKE_ON_G, -BRAKE_OFF_G, BRAKE_HOLD_S)
+
+
+def throttle_open(t, thr, on, off):
+    """on〜off のブレーキのあいだ、アクセルを開けたままだったか（中央値が OPEN_THROTTLE 以上）。アクセルが無ければ False"""
+    if thr is None:
+        return False
+    v = np.asarray(thr, float)[(t >= on) & (t <= off)]
+    v = v[np.isfinite(v)]
+    return bool(len(v)) and float(np.median(v)) >= OPEN_THROTTLE
+
+
+def pick(values, names):
+    """values（名前→値）のうち、names の並びでいちばん先にあるもの。無ければ None"""
+    return next((values[c] for c in names if c in values), None)
 
 
 def extremes(t, v):
@@ -253,7 +292,7 @@ def _paint_and_marks(row, s_obj, m, a, line, kt, paint, mark, calc):
     ft, fx, fy, fs = line
     tr = row['track']
     full_t = s_obj.t[m] - a
-    vals = _values(s_obj, m, [paint, mark, 'LongAccel', 'Speed', *BRAKE_CHANNELS], calc)
+    vals = _values(s_obj, m, [paint, mark, 'LongAccel', 'Speed', *BRAKE_INPUTS], calc)
     if paint:
         tr['v'] = _nums(_at(kt, full_t, vals.get(paint)), 4)
         why = vals.get('_why', {}).get(paint) or (None if paint in vals else 'この走行に無いチャンネル')
@@ -270,7 +309,7 @@ def _paint_and_marks(row, s_obj, m, a, line, kt, paint, mark, calc):
         gv = np.asarray(s_obj.gnss['speed_kmh'], float)
         ok = np.isfinite(gt) & np.isfinite(gv)
         speed = np.interp(full_t, gt[ok], gv[ok]) if ok.sum() >= 2 else None
-    brake = next((vals[c] for c in BRAKE_CHANNELS if c in vals), None)
+    brake, press, thr = pick(vals, BRAKE_CHANNELS), pick(vals, PRESS_CHANNELS), pick(vals, THROTTLE_CHANNELS)
 
     def place(kind, when, v):
         return {'k': kind, 't': round(when, 3), 's': round(float(np.interp(when, ft, fs)), 1),
@@ -280,8 +319,12 @@ def _paint_and_marks(row, s_obj, m, a, line, kt, paint, mark, calc):
     def speed_at(when):
         return None if speed is None else float(_at(np.array([when]), full_t, speed)[0])
     marks = []
-    for on, off in brakes(full_t, ax, brake):
-        marks += [place('on', on, speed_at(on)), place('off', off, speed_at(off))]
+    for on, off in brakes(full_t, ax, brake, press):
+        pair = [place('on', on, speed_at(on)), place('off', off, speed_at(off))]
+        if throttle_open(full_t, thr, on, off):            # アクセルを開けたままの踏み（印には残し、区間の比べでは使わない）
+            for x in pair:
+                x['open'] = 1
+        marks += pair
     mv = speed if mark == 'Speed' else vals.get(mark)
     if mv is not None:
         marks += [place(kind, when, v) for when, v, kind in extremes(full_t, mv)]

@@ -47,7 +47,8 @@ def write_sample(folder, laps=3, rate=20.0, lap_s=(62.0, 60.5, 61.2, 59.8, 60.9)
         a = 2 * math.pi * u
         speed = perim / 60.0 * f * 3.6 * (0.8 + 0.2 * abs(math.cos(a)))
         lat_g = (speed / 3.6) ** 2 / 300.0 / 9.81 * math.sin(2 * a)
-        ch_rows.append(f'{t:.3f},{speed:.2f},{3000 + 3000 * abs(math.cos(a)):.0f},{100 * abs(math.cos(a)):.1f},'
+        throttle = 100 * abs(math.cos(a)) if math.sin(a) > -0.05 / 0.3 else 0.0   # 減速している所（ブレーキ）では閉じる
+        ch_rows.append(f'{t:.3f},{speed:.2f},{3000 + 3000 * abs(math.cos(a)):.0f},{throttle:.1f},'
                        f'{0.3 * math.sin(a):.4f},{lat_g:.4f},{88 + t / 60:.1f},{int(abs(math.sin(a)) > 0.98)}')
     for k in range(int(total * 10) + 1):
         t = k / 10

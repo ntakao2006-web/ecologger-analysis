@@ -1,10 +1,12 @@
 """区間（コーナー）ごとの切り目・数・理論ベスト（仕様 analysis_map_features.md 3-2、SP-10-13）。
 
 **区間**＝コーナーごとの切り目で区切った所。セクター（公式の区切り）とは別の組として持つ。
-切り目は、基準の周のブレーキの踏み始め（ブレーキのチャンネルがあればそれ、無ければ前後G）に置き、
+切り目は、基準の周のブレーキの踏み始め（ブレーキの圧があればそれ、無ければ ON/OFF、それも無ければ前後G）に置き、
 全部の周に同じ線を使う（周ごとに切ると、区間の数も場所もそろわない。2章の下見）。前後Gもブレーキも無い記録は、
 直線の最高速の所に置く（最高速の所＝ブレーキの始まり）。区間は「そのコーナーのブレーキの踏み始め」から
 「次のコーナーのブレーキの踏み始めの手前」まで。S字・続くコーナーで踏まない所は1区間になる。
+アクセルを開けたままの踏み（直線でブレーキを確かめる・ピストンを送り出す踏み）は、コーナーのブレーキではないので
+切り目にも区間のブレーキの数にも使わない（地図・グラフの印には残す。overlay.throttle_open）。
 
 切り目はセクターの線と同じ「線」（位置・向き・幅）で持ち、全部の周を線を越えた時刻で切る（laps.cut）。
 1周の区間は、コントロールライン→1本目の線→…→最後の線→コントロールライン の、線の数＋1個。
@@ -41,16 +43,18 @@ def _speed(s):
 
 
 def _brake_times(s, a, b):
-    """周の中（a〜b、セッションの時刻）のブレーキの踏み始めの時刻。拾えなければ None（前後Gもブレーキも無い）"""
+    """周の中（a〜b、セッションの時刻）のブレーキの踏み始めの時刻。拾えなければ None（前後Gもブレーキも無い）。
+    アクセルを開けたままの踏みは入れない"""
     m = (s.t >= a) & (s.t <= b)
     if m.sum() < 3:
         return None
     t = s.t[m]
-    brake = next((np.asarray(s.channels[c], float)[m] for c in overlay.BRAKE_CHANNELS if c in s.channels), None)
-    ax = np.asarray(s.channels['LongAccel'], float)[m] if 'LongAccel' in s.channels else None
-    if brake is None and ax is None:
+    rows = {c: np.asarray(v, float)[m] for c, v in s.channels.items() if c in overlay.BRAKE_INPUTS or c == 'LongAccel'}
+    brake, press = overlay.pick(rows, overlay.BRAKE_CHANNELS), overlay.pick(rows, overlay.PRESS_CHANNELS)
+    ax, thr = rows.get('LongAccel'), overlay.pick(rows, overlay.THROTTLE_CHANNELS)
+    if brake is None and ax is None and press is None:
         return None
-    return [on for on, _ in overlay.brakes(t, ax, brake)]
+    return [on for on, off in overlay.brakes(t, ax, brake, press) if not overlay.throttle_open(t, thr, on, off)]
 
 
 def _track(s, a, b):

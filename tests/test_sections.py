@@ -9,7 +9,7 @@ from unittest import mock
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from ecoanalysis import dynamics, laps, lines, sections, server, session  # noqa: E402
+from ecoanalysis import dynamics, laps, lines, overlay, sections, server, session  # noqa: E402
 from ecoanalysis.sample import write_sample  # noqa: E402
 
 M_PER_DEG = 111320.0
@@ -66,6 +66,26 @@ class SectionsTest(unittest.TestCase):
         sp = found['splits'][0]
         self.assertTrue(laps.valid_line(sp))
         self.assertEqual(sp['width_m'], sections.SPLIT_WIDTH_M)
+
+    def test_pressure_and_taps_with_throttle_open(self):
+        # 圧があれば圧で拾う。アクセルを開けたままの踏み（直線でブレーキを確かめる）は区間の線に使わない
+        lap = self.laps[1]
+        t = self.s.t
+        corner = overlay.brakes(t, np.asarray(self.s.channels['LongAccel'], float))
+        p = np.zeros(len(t))
+        pedal = np.full(len(t), 100.0)
+        for on, off in corner:
+            m = (t >= on) & (t <= off)
+            p[m], pedal[m] = 40.0, 0.0
+        tap = lap['start'] + (lap['end'] - lap['start']) * 0.35
+        p[(t >= tap) & (t <= tap + 0.3)] = 10.0                            # アクセルは 100% のまま
+        self.s.channels['BrakePress'] = p
+        self.s.channels['Pedal'] = pedal
+        found = sections.auto(self.s, lap)
+        self.assertEqual(len(found['splits']), 1)
+        for c in ('Pedal', 'Throttle'):                                    # アクセルが分からなければ、当てた所にも線が立つ
+            del self.s.channels[c]
+        self.assertEqual(len(sections.auto(self.s, lap)['splits']), 2)
 
     def test_without_long_accel_uses_top_speed(self):
         del self.s.channels['LongAccel']

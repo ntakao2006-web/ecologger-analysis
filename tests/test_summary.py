@@ -39,6 +39,8 @@ const mk = [{ k: 'on', s: 90 }, { k: 'off', s: 160 }, { k: 'min', s: 180 }];
 out.ph = S.phases(grid, pd, bd, mk, 50, 300, 140);        // ボトム 190 m
 out.phTrail = S.phases(grid, pd, bd, mk, 50, 300, 60);    // ボトム 110 m（ブレーキを離す前）
 out.phNone = S.phases(grid, pd, bd, [], 50, 300, null);
+// アクセルを開けたままの踏み（open）は、区間の頭の近くにあってもブレーキの所に使わない
+out.phTap = S.phases(grid, pd, bd, [{ k: 'on', s: 30, open: 1 }, { k: 'off', s: 40, open: 1 }, ...mk], 50, 300, 140);
 // スティント：走行が変われば分ける。ベスト 60 の倍（120）より遅い周と、前の周から30秒より空いた周で分ける
 const P = (lap, t, start) => ({ lap, time_s: t, start, end: start + t });
 out.st = S.stints([{ id: 'a', laps: [P(1, 200, 0), P(2, 61, 200), P(3, 62, 261), P(4, 300, 323), P(5, 250, 623), P(6, 60, 873),
@@ -114,6 +116,7 @@ class SummaryTest(unittest.TestCase):
         self.assertAlmostEqual(top['brake'], 0 - 1.0)                       # ベストの周 0 m、平均 (0+2+1)/3
         self.assertEqual(o['oppNone']['items'], [])
         ph = o['ph']
+        self.assertEqual(o['phTap'], ph)
         self.assertEqual([(x['a'], x['z']) for x in ph], [(50, 160), (160, 190), (190, 300)])
         self.assertAlmostEqual(ph[0]['lost'], 0.1, places=6)
         self.assertAlmostEqual(ph[1]['lost'], 0.0, places=6)

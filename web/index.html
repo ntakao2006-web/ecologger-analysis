@@ -131,7 +131,7 @@
           <label class="refpick" title="道路の両側の縁だけを薄く描き、周の線がコース幅のどこを通ったかを読めるようにします。国土地理院の地図（道路縁）と航空写真から自動で作り、コースごとに手元に残します（初めてのコースだけネットが要ります）。ピットロードは描きません"><input type="checkbox" id="outline"> コース図</label>
           <label class="refpick" title="前後Gが −0.1 G より小さい所（減速）を点線にします"><input type="checkbox" id="decdot"> 減速を点線</label>
           <label class="refpick" title="測位の点ごとに、精度（hacc）の大きさの円を薄く描きます。線のずれが測位のせいか走りのせいかを見分けるため"><input type="checkbox" id="accring"> 測位の精度</label>
-          <span class="poprow"><label class="refpick" title="周ごとに、ブレーキの踏み始め▼・離した所▲（前後Gから）と、選んだチャンネルのいちばん低い所●・高い所○を置きます"><input type="checkbox" id="markson"> 印</label> <select id="markch" hidden title="いちばん低い所・高い所を拾うチャンネル"></select></span>
+          <span class="poprow"><label class="refpick" title="周ごとに、ブレーキの踏み始め▼・離した所▲（圧があれば圧、無ければスイッチか前後Gから）と、選んだチャンネルのいちばん低い所●・高い所○を置きます"><input type="checkbox" id="markson"> 印</label> <select id="markch" hidden title="いちばん低い所・高い所を拾うチャンネル"></select></span>
           <label class="refpick" title="カーソルの所（基準の周の車の横）に、周ごとの速さ・基準の線からの横のずれ・タイムの差を出します。2点の距離は、図の上で Shift を押しながらドラッグすると測れます"><input type="checkbox" id="curinfo"> カーソルの数</label>
           <label class="refpick" title="地図の上の各周の点（車）をどこに置くか。同じ場所：基準の周と同じ距離の所。同じ時間：そろえる所（グラフの見出しの「そろえる」）からの経過時間が同じ所で、遅い周の点は後ろに離れていきます">点 <select id="placesel">
         <option value="axis">横軸に合わせる</option><option value="space">同じ場所</option><option value="time">同じ時間</option></select></label>

@@ -620,6 +620,7 @@ const CourseMap = (() => {
     const { lap, i, mark } = hover, tr = lap.track, p = paintNow.p, out = [short(lap) + (lap.ref ? '（基準）' : '')];
     if (mark) {
       out.push(`${MARK_NAMES[mark.k]}${mark.v !== null ? `　${num(mark.v)}${mark.k === 'on' || mark.k === 'off' ? ' km/h' : p.markUnit ? ' ' + p.markUnit : ''}` : ''}`);
+      if (mark.open) out.push('アクセルを開けたまま（区間の線・比べには使わない）');
       out.push(`${Math.round(mark.s)} m 地点`);
       return out;
     }

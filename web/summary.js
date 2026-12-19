@@ -83,12 +83,12 @@ const RunSummary = (() => {
   }
 
   // 区間の中の損得（SP-10-42）。grid：基準の周の距離の刻み、pd・bd：比べる周・その区間のベストの周の、基準の周とのタイムの差（grid の上）、
-  // marks：比べる周の印 [{k: 'on'|'off'|…, s}]、head・end：区間の頭と終わり（基準の周の距離）、apexAt：比べる周のボトムの区間の頭からの距離。
+  // marks：比べる周の印 [{k: 'on'|'off'|…, s, open?}]（open はアクセルを開けたままの踏み＝コーナーのブレーキではないので使わない）、head・end：区間の頭と終わり（基準の周の距離）、apexAt：比べる周のボトムの区間の頭からの距離。
   // 区間を [頭, ブレーキを離した所]・[離した所, ボトム]・[ボトム, 終わり] に分け、それぞれで比べる周が失った秒（＋損・−得）。
   // ボトムがブレーキを離す前なら旋回は長さ0（lost は null）。離した所もボトムも分からなければ null
   function phases(grid, pd, bd, marks, head, end, apexAt) {
     if (!grid || !pd || !bd || !(end > head)) return null;
-    const ms = (marks || []).filter((m) => has(m.s)).sort((x, y) => x.s - y.s);
+    const ms = (marks || []).filter((m) => has(m.s) && !m.open).sort((x, y) => x.s - y.s);
     const on = ms.find((m) => m.k === 'on' && m.s >= head - 40 && m.s <= (head + end) / 2);
     const off = ms.find((m) => m.k === 'off' && m.s > (on ? on.s : head) && m.s < end);
     const bottom = has(apexAt) ? head + apexAt : null;
