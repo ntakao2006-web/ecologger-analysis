@@ -265,6 +265,21 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .vbar select { font-size: 12px; padding: 1px 4px; }
 .vseek { flex: 1; min-width: 60px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .vtime { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 9.5em; text-align: right; }
+/* 見出しの ⤓（保存）・⛶（1本だけを画面いっぱいに。SP-10-62） */
+.vhead .pbtn { flex: none; padding: 0 6px; }
+.vhead .pbtn:disabled { opacity: .35; }
+.vslot.solo-me .vbig { color: var(--accent); border-color: var(--accent); }
+.vframe { cursor: zoom-in; }
+.vslot.none .vframe, .vslot.solo-me .vframe { cursor: default; }
+/* 1本だけを出すとき：動画の枠を、上の帯・ほかの枠の上に重ねて窓いっぱいに */
+body.vsolo .pane.video { position: fixed; inset: 0; z-index: 40; margin: 0; border: none; border-radius: 0; padding: 6px 8px; }
+body.vsolo .pane.video > .phead, body.vsolo #videoEmpty { display: none; }
+body.vsolo .vbox .vslot:not(.solo-me) { display: none; }
+.vsavewhat { margin: 0 0 8px; font-size: 13px; }
+.vsavehow { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.vsavehow label { font-size: 13px; color: var(--text); }
+.vsavehow input:disabled + span { color: var(--muted); text-decoration: line-through; }
+#vsavedlg .hint { font-size: 12px; color: var(--muted); margin: 4px 0; }
 /* 計算チャンネル */
 .calchead { margin: 6px 0 2px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--muted); font-weight: 600; }
 .calcrow { display: flex; align-items: center; gap: 6px; }

@@ -267,9 +267,10 @@
     <tr><td><kbd>Shift</kbd>＋<kbd>←</kbd> <kbd>→</kbd></td><td>大きく送る（距離なら 50 m、時間なら 2 秒）</td></tr>
     <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>基準の周の頭・終わりへ</td></tr>
     <tr><td><kbd>Space</kbd></td><td>動画を再生・止める</td></tr>
+    <tr><td><kbd>F</kbd>・動画のダブルクリック</td><td>動画を1本だけ画面いっぱいに出す・戻す（見出しの ⛶ と同じ。保存は ⤓）</td></tr>
     <tr><th colspan="2">画面</th></tr>
     <tr><td><kbd>1</kbd>〜<kbd>4</kbd></td><td>配置のタブを切り替える（左から「全部」「動画とG」「動画とコース図」「グラフとコース図」）</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td>大きくした枠・開いた ⚙ の窓・この一覧を閉じる</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>画面いっぱいの動画・大きくした枠・開いた ⚙ の窓・この一覧を閉じる</td></tr>
     <tr><td><kbd>?</kbd></td><td>この一覧</td></tr>
     <tr><th colspan="2">グラフ・コース図の上</th></tr>
     <tr><td>ホイール</td><td>拡大・縮小</td></tr>
@@ -278,6 +279,23 @@
   </table>
   <p class="note">字を打つ欄・選ぶ欄の上や、線・コース図・区間を直しているとき、コース図の「ずらす」で走行を選んでいるときは、矢印と数字のキーはそちらの操作になります。</p>
   <div class="row end"><span class="grow"></span><button id="keysclose" type="button" class="primary">閉じる</button></div>
+</dialog>
+<dialog id="vsavedlg" class="calcdlg" aria-labelledby="vsavetitle">
+  <h3 id="vsavetitle">動画を保存する</h3>
+  <p id="vsavewhat" class="vsavewhat"></p>
+  <div class="vsavehow">
+    <label><input type="radio" name="vsavehow" id="vsavelap" value="lap"> <span id="vsavelaptxt">この周だけ</span></label>
+    <label><input type="radio" name="vsavehow" id="vsavewhole" value="whole"> <span id="vsavewholetxt">動画ファイルまるごと</span></label>
+  </div>
+  <p id="vsavenote" class="hint" hidden>この周だけを切り出すには ffmpeg が要ります（PowerShell で winget install --id Gyan.FFmpeg -e と打つと入ります。入れたらアプリを開き直してください）。</p>
+  <p class="hint">この周だけ：写し直さずに切り出すので数秒で終わります。キーフレームの所で切るので、頭は周の頭より1秒ほど前からになります。</p>
+  <label class="chk"><input type="checkbox" id="vsaveopen" checked> 保存したら、いつもの再生ソフトで開く</label>
+  <p id="vsavemsg" class="calcmsg"></p>
+  <div class="row end">
+    <span class="grow"></span>
+    <button id="vsavecancel" type="button">やめる</button>
+    <button id="vsavego" type="button" class="primary">保存する所を選ぶ…</button>
+  </div>
 </dialog>
 <dialog id="putdlg" class="calcdlg" aria-labelledby="puttitle">
   <h3 id="puttitle">本体へ入れる</h3>

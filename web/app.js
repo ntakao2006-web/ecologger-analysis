@@ -2369,6 +2369,7 @@ $('lapsclear').onclick = pickClear;
 //   Home・End    カーソルを基準の周の頭・終わりへ
 //   1〜4         配置のタブを切り替える（左から）
 //   ?            キーの一覧
+//   F            上の動画を1本だけ画面いっぱいに・戻す（SP-10-62。1本だけのときは 1〜4 は効かない）
 // 字を打つ欄・選ぶ欄・仕切りの上、窓・一覧が開いているとき、線やコース図・区間を直しているとき（数字は道具・矢印は線）、
 // 地図の「ずらす」で走行を選んでいるとき（矢印で線を動かす）は効かない。動画のシークバーをつかんでいるときの ← → は動画の1秒（video.js）
 const CUR_STEP = { dist: 5, time: 0.2 };
@@ -2403,7 +2404,12 @@ document.addEventListener('keydown', (e) => {
     if (sp) { e.preventDefault(); cursorTo(k === 'Home' ? sp[0] : sp[1]); }
     return;
   }
-  if (/^[1-9]$/.test(k) && !e.shiftKey) {
+  if ((k === 'f' || k === 'F') && !e.shiftKey) {        // 動画を1本だけ画面いっぱいに・戻す（SP-10-62）
+    if (VideoPane.soloIndex() !== null) { e.preventDefault(); setSolo(null); }
+    else if (videoShown() && VideoPane.clipOf(0)) { e.preventDefault(); setSolo(0); }
+    return;
+  }
+  if (/^[1-9]$/.test(k) && !e.shiftKey && VideoPane.soloIndex() === null) {
     const tab = document.querySelectorAll('#ltabs .ltab')[+k - 1];
     if (tab) { e.preventDefault(); tab.click(); }
   }
@@ -2482,6 +2488,8 @@ VideoPane.init($('vbox'), {
   loop: () => $('vloop').checked,
   missing: noVideoNote,
   bar: { seek: $('vseek'), time: $('vtime'), head: $('vhead') },
+  onSolo: (i) => setSolo(i),
+  onSave: (i) => openVideoSave(i),
 });
 $('vplay').onclick = () => { stopCursorPlay(); VideoPane.toggle(); };
 // 繰り返すか（選び直しは覚える）
@@ -2496,6 +2504,84 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   stopCursorPlay(); VideoPane.toggle();
 });
+// ---------------------------------------------------------------- 動画を1本だけ画面いっぱいに（SP-10-62）
+// 動画の枠をほかの枠と上の帯の上へ重ねて窓いっぱいに広げ、その1本だけを出す。アプリの窓も全画面にする
+// （ブラウザで開いているときはページの全画面）。下の帯（再生・シークバー）はそのまま使える。
+// もう一度 ⤡・動画のダブルクリック・Esc・F で戻す。隠した本も裏で付いてくるので、戻せばそのまま2本並ぶ
+async function setSolo(i) {
+  const was = VideoPane.soloIndex();
+  if (i === was) return;
+  VideoPane.solo(i);
+  document.body.classList.toggle('vsolo', i !== null);
+  if ((i === null) === (was === null)) return;          // 上と下を入れ替えただけなら、全画面はそのまま
+  const on = i !== null;
+  let native = false;
+  try { native = !!(await api('window/fullscreen', { on })).native; } catch (e) { /* 窓いっぱいには出ている */ }
+  if (native) return;
+  try {
+    if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+    else if (!on && document.fullscreenElement) await document.exitFullscreen();
+  } catch (e) { /* 全画面にできなくても、窓いっぱいには出ている */ }
+}
+const videoShown = () => !$('vbar').hidden && $('vbox').getClientRects().length > 0;
+// ブラウザの全画面を Esc などで抜けたら、1本だけの表示もやめる
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && VideoPane.soloIndex() !== null) setSolo(null); });
+// Esc は、大きくした枠を戻すより先に、1本だけの表示を戻す
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || VideoPane.soloIndex() === null || document.querySelector('dialog[open]')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  setSolo(null);
+}, true);
+
+// ---------------------------------------------------------------- 動画を保存する（SP-10-62）
+// 見出しの ⤓ から。この周だけ（ffmpeg で切り出す。数秒）か、周にかかる動画ファイルまるごとを、選んだ所へ保存する
+let vsave = null, canCut = null;
+function fmtBytes(n) {
+  if (!(n > 0)) return '—';
+  return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+}
+async function openVideoSave(i) {
+  const c = VideoPane.clipOf(i);
+  if (!c) return;
+  if (canCut === null) { try { canCut = !!(await api('media/tools')).cut; } catch (e) { canCut = false; } }
+  vsave = c;
+  const files = new Map();
+  for (const p of c.parts) files.set(p.url, p.bytes || 0);
+  const whole = [...files.values()].reduce((a, b) => a + b, 0);
+  const secs = c.parts.reduce((a, p) => a + (p.b - p.a), 0);
+  const est = c.parts.reduce((a, p) => a + (p.bytes && p.secs ? p.bytes * (p.b - p.a) / p.secs : 0), 0);
+  $('vsavewhat').textContent = `${c.label}（${lapTime(c.time_s)}）`;
+  $('vsavelaptxt').textContent = `この周だけ（${lapTime(secs)}・約 ${fmtBytes(est)}）`;
+  $('vsavewholetxt').textContent = `周にかかる動画ファイルまるごと（${files.size}本・${fmtBytes(whole)}）`;
+  $('vsavelap').disabled = !canCut;
+  $('vsavelap').checked = canCut; $('vsavewhole').checked = !canCut;
+  $('vsavenote').hidden = canCut;
+  $('vsavemsg').textContent = ''; $('vsavemsg').className = 'calcmsg';
+  $('vsavego').disabled = false;
+  $('vsavedlg').showModal();
+}
+async function goVideoSave() {
+  const c = vsave;
+  if (!c) return;
+  const whole = $('vsavewhole').checked, open = $('vsaveopen').checked;
+  try { localStorage.setItem('vsaveopen', open ? '1' : '0'); } catch (e) { /* 覚えなくてよい */ }
+  $('vsavego').disabled = true;
+  $('vsavemsg').className = 'calcmsg';
+  $('vsavemsg').textContent = whole ? '保存する所を選んでください。選んだあと、写し終わるまで少しかかります…' : '保存する所を選んでください…';
+  let r;
+  try {
+    r = await api('media/save', { parts: c.parts.map(({ url, a, b }) => ({ url, a, b })), whole, open,
+      name: `${c.label} ${lapTime(c.time_s).replace(':', "'")}` });
+  } catch (e) { r = { ok: false, error: `保存できませんでした（${e}）` }; }
+  $('vsavego').disabled = false;
+  if (r.cancelled) { $('vsavemsg').textContent = ''; return; }
+  if (!r.ok) { $('vsavemsg').className = 'calcmsg ng'; $('vsavemsg').textContent = r.error || '保存できませんでした'; return; }
+  $('vsavedlg').close();
+  status(`動画を保存しました：${r.paths.join('、')}${r.opened ? '（再生ソフトで開きました）' : ''}`, 'ok');
+}
+try { $('vsaveopen').checked = localStorage.getItem('vsaveopen') !== '0'; } catch (e) { /* 覚えなくてよい */ }
+$('vsavego').onclick = goVideoSave;
+$('vsavecancel').onclick = () => $('vsavedlg').close();
 GCircle.init($('gcv'), $('ginfo'), $('gnote'), { x: () => state.x, color: colorFor });
 $('gsrcsel').value = state.gsrc;
 $('gsrcsel').onchange = (e) => {

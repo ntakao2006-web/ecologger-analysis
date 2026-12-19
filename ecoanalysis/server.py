@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import __version__, courses, dynamics, formula, laps, lines, logger, outline, overlay, sections, session, shifts, tiles
+from . import __version__, clip, courses, dynamics, formula, laps, lines, logger, outline, overlay, sections, session, shifts, tiles
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 HOME = Path.home() / '.ecologger-analysis'
@@ -58,6 +58,9 @@ class Store:
         self.next_id = 1
         self.picker = None          # フォルダーを選ぶ窓（app.py が pywebview の窓を渡す）
         self.raiser = None          # 窓を前に出す（同じく）
+        self.saver = None           # 保存する所を選ぶ窓 saver(名前, 最初に開く所) → 場所か None（同じく。SP-10-62）
+        self.fullscreener = None    # 窓を全画面にする・戻す fullscreener(bool)（同じく。無ければ画面が自分で全画面にする）
+        self.video_dir = None       # 動画を最後に保存したフォルダー（次の保存の窓をここから開く）
         self.rev = 0                # 開いている走行・周が変わるたびに増やす（画面はこれを見て読み直す）
         self.notice = None          # 画面に出す知らせ {id, text, problems}（ほかから渡された走行を開けなかったときなど）
         self.mode, self.mode_note = 'window', None   # 'browser'：いつものブラウザで開いている
@@ -558,6 +561,41 @@ class Store:
         f = session.safe_file(s.path, s.videos[idx].get('file'))
         return f if f and f.is_file() else None
 
+    def save_video(self, parts, name, whole=False, open_after=False):
+        """動画を保存する（SP-10-62）。parts：[{url: '/media/<走行>/<番号>', a, b}]（動画の秒。周にかかる所を順に）。
+        whole なら parts の動画ファイルをそのまま写し、そうでなければ a〜b を切り出してつなぐ。
+        保存する所は窓で選んでもらう。{ok, paths} か、選ばなければ {ok: False, cancelled: True}"""
+        got = []
+        for p in parts if isinstance(parts, list) else []:
+            m = MEDIA.match(str((p or {}).get('url') or ''))
+            f = self.media(m.group(1), int(m.group(2))) if m else None
+            if f is None:
+                raise ValueError('開いている走行の動画ではありません')
+            try:
+                a, b = float(p['a']), float(p['b'])
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError('切り出す所の秒が無い') from e
+            if not b > a:
+                raise ValueError('切り出す所の秒が逆')
+            got.append((f, a, b))
+        if not got:
+            raise ValueError('保存する動画がありません')
+        files = list(dict.fromkeys(f for f, _, _ in got))
+        start = self.video_dir or str(Path.home() / 'Videos')
+        fname = clip.safe_name(name)
+        out = self.saver(fname, start) if self.saver else pick_with_tk(start, save=fname)
+        if not out:
+            return {'ok': False, 'cancelled': True}
+        out = Path(out)
+        if out.suffix.lower() != '.mp4':
+            out = out.with_name(out.name + '.mp4')
+        if any(out.resolve() == f.resolve() for f in files):
+            raise ValueError('元の動画と同じ所には保存できません')
+        self.video_dir = str(out.parent)
+        paths = clip.copy_whole(files, out) if whole else clip.cut(got, out)
+        opened = bool(open_after) and clip.open_file(paths[0])
+        return {'ok': True, 'paths': paths, 'opened': opened}
+
     def list(self):
         """開いている走行の一覧。stats は同じコースの開いている走行どうしの理論ベスト・連続ベスト・平均の周（SP-10-13）"""
         with self.lock:
@@ -633,15 +671,17 @@ class Store:
         return [str(p) for p in ([got] if isinstance(got, str) else got) if p]
 
 
-def pick_with_tk(start=None):
+def pick_with_tk(start=None, save=None):
     """ブラウザで開いているとき（pywebview の窓が無いとき）の、フォルダーを選ぶ窓。別のプロセスで出す。start：最初に開く所。
+    save に名前を渡すと、動画を保存する所を選ぶ窓にする（SP-10-62）。
     exe（PyInstaller）のときは -c が使えないので、exe 自身を --pick-folder で呼び、選んだ所をファイルで受け取る"""
     if getattr(sys, 'frozen', False):
         import tempfile
         fd, out = tempfile.mkstemp(suffix='.txt', prefix='ecoanalysis_pick_')
         os.close(fd)
         try:
-            subprocess.run([sys.executable, '--pick-folder', out] + (['--pick-start', start] if start else []), timeout=600)
+            subprocess.run([sys.executable, '--pick-folder', out] + (['--pick-start', start] if start else [])
+                           + (['--pick-save', save] if save else []), timeout=600)
             return Path(out).read_text(encoding='utf-8').strip() or None
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -652,9 +692,12 @@ def pick_with_tk(start=None):
                 pass
     code = ('import sys, tkinter as t, tkinter.filedialog as f\n'
             'r = t.Tk(); r.withdraw(); r.attributes("-topmost", True)\n'
-            'print(f.askdirectory(title="走行のフォルダー（.ecorun）を選ぶ", initialdir=(sys.argv[1] if len(sys.argv) > 1 else None)) or "")\n')
+            'a = sys.argv[1:] + ["", ""]\n'
+            'print((f.asksaveasfilename(title="動画を保存する", initialdir=a[0] or None, initialfile=a[1], defaultextension=".mp4",'
+            ' filetypes=[("MP4 動画", "*.mp4")]) if a[1] else'
+            ' f.askdirectory(title="走行のフォルダー（.ecorun）を選ぶ", initialdir=a[0] or None)) or "")\n')
     try:
-        out = subprocess.run([sys.executable, '-c', code] + ([start] if start else []), capture_output=True, text=True, encoding='utf-8', timeout=600)
+        out = subprocess.run([sys.executable, '-c', code, start or '', save or ''], capture_output=True, text=True, encoding='utf-8', timeout=600)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return out.stdout.strip() or None
@@ -674,7 +717,12 @@ def lap_videos(sid, s, lap):
             continue
         a = max(0, next(k for k, t in enumerate(ts) if t >= lo) - 1)
         b = min(len(ts) - 1, next(k for k, t in enumerate(ts) if t >= hi))
-        out.append({'url': f'/media/{sid}/{i}', 'from': round(lo - lap['start'], 3), 'to': round(hi - lap['start'], 3),
+        f = session.safe_file(s.path, v.get('file'))
+        try:
+            size = f.stat().st_size if f else None
+        except OSError:
+            size = None
+        out.append({'url': f'/media/{sid}/{i}', 'bytes': size, 'secs': round(sync[-1][0] - sync[0][0], 3), 'from': round(lo - lap['start'], 3), 'to': round(hi - lap['start'], 3),
                     'sync': [[round(sync[k][0], 3), round(sync[k][1] - lap['start'], 3)] for k in range(a, b + 1)]})
     out.sort(key=lambda x: x['from'])
     return out
@@ -761,6 +809,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': True, 'last': self.store.last()})
             if path == '/api/courses':           # ロガーのコースの設定の一覧（SP-10-45）
                 return self._json({'ok': True, **self.store.courses()})
+            if path == '/api/media/tools':        # 周だけを切り出せるか（ffmpeg があるか。SP-10-62）
+                return self._json({'ok': True, 'cut': clip.ffmpeg() is not None})
             if path == '/api/formulas':
                 return self._json({'ok': True, 'formulas': self.store.formulas.list(), 'help': formula_help()})
             return self._json({'ok': False, 'error': 'not found'}, 404)
@@ -1037,6 +1087,20 @@ class Handler(BaseHTTPRequestHandler):
             if self.store.raiser:
                 self.store.raiser()
             return self._json({'ok': True})
+        if path == '/api/media/save':            # 動画を保存する（SP-10-62）
+            try:
+                return self._json(self.store.save_video(body.get('parts'), body.get('name'), body.get('whole') is True,
+                                                        body.get('open') is True))
+            except (ValueError, RuntimeError, OSError) as e:
+                return self._json({'ok': False, 'error': str(e)}, 400)
+        if path == '/api/window/fullscreen':     # 窓を全画面にする・戻す（動画を1本だけ大きく見る。SP-10-62）
+            f = self.store.fullscreener
+            if f:
+                try:
+                    f(body.get('on') is True)
+                except Exception:  # noqa: BLE001  全画面にできなくても、窓いっぱいには出ている
+                    f = None
+            return self._json({'ok': True, 'native': bool(f)})
         if path == '/api/pick':
             got = self.store.pick()
             return self._json({'ok': True, 'paths': got, 'path': got[0] if got else None})

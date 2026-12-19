@@ -321,6 +321,54 @@ class ServerTest(unittest.TestCase):
         self.api('close', {'id': sid})
         self.assertEqual(self.media(url)[0], 404)                                # 閉じたら出さない
 
+    def test_save_video(self):
+        """動画を保存する（SP-10-62）：まるごとなら写す、選ばなければ何もしない、開いている走行の動画でなければ断る"""
+        d, meta = self.with_video('save.ecorun')
+        sid = self.api('open', {'path': str(d)})[1]['session']['id']
+        store = self.srv.store
+        out = Path(self.tmp.name) / 'saved'
+        out.mkdir()
+        asked = []
+        store.saver = lambda name, start=None: asked.append((name, start)) or str(out / 'lap7')
+        try:
+            j = self.api('overlay', {'laps': [{'id': sid, 'lap': 1}], 'mode': 'logger', 'channels': []})[1]
+            v = j['laps'][0]['video'][0]
+            self.assertEqual(v['bytes'], 256 * 40)                                # 画面が大きさを見積もれる
+            self.assertAlmostEqual(v['secs'], 80.0)
+            code, r = self.api('media/save', {'parts': [{'url': v['url'], 'a': 1, 'b': 5}], 'name': 'コース 7周 2:16.18',
+                                              'whole': True})
+            self.assertEqual(code, 200, r)
+            self.assertEqual(asked[0][0], 'コース 7周 2_16.18.mp4')               # 名前に使えない字は除く
+            self.assertEqual(r['paths'], [str(out / 'lap7.mp4')])                 # .mp4 を付ける
+            self.assertEqual((out / 'lap7.mp4').read_bytes(), bytes(range(256)) * 40)
+            self.assertFalse(r['opened'])
+            store.saver = lambda name, start=None: asked.append((name, start))    # 選ばなかった
+            self.assertEqual(self.api('media/save', {'parts': [{'url': v['url'], 'a': 1, 'b': 5}], 'whole': True}),
+                             (200, {'ok': False, 'cancelled': True}))
+            self.assertEqual(asked[-1][1], str(out))                              # 次は前に保存した所から開く
+            for bad in ({'parts': []}, {'parts': [{'url': '/media/s999/0', 'a': 1, 'b': 2}]},
+                        {'parts': [{'url': v['url'], 'a': 5, 'b': 1}]}, {'parts': [{'url': v['url']}]}, {'parts': 'x'}):
+                self.assertEqual(self.api('media/save', bad)[0], 400, bad)
+            store.saver = lambda name, start=None: str(d / 'video' / '01.mp4')    # 元の動画へは書かない
+            self.assertEqual(self.api('media/save', {'parts': [{'url': v['url'], 'a': 1, 'b': 5}], 'whole': True})[0], 400)
+            self.assertEqual((d / 'video' / '01.mp4').read_bytes(), bytes(range(256)) * 40)
+            self.assertIn('cut', self.api('media/tools')[1])
+        finally:
+            store.saver = None
+            self.api('close', {'id': sid})
+
+    def test_window_fullscreen(self):
+        store = self.srv.store
+        self.assertEqual(self.api('window/fullscreen', {'on': True}), (200, {'ok': True, 'native': False}))   # 窓が無ければ画面がする
+        got = []
+        store.fullscreener = got.append
+        try:
+            self.assertEqual(self.api('window/fullscreen', {'on': True})[1]['native'], True)
+            self.api('window/fullscreen', {'on': False})
+            self.assertEqual(got, [True, False])
+        finally:
+            store.fullscreener = None
+
     def test_media_needs_local_host(self):
         host, port = self.srv.server_address
         c = http.client.HTTPConnection(host, port, timeout=5)

@@ -3,6 +3,7 @@
 // 再生するとき：上の動画が先に立ち、その秒からカーソルを動かす。下の動画は同じ所（距離なら同じ地点）を追う。
 // 下の帯（SP-10-54）：上の動画の周の中の位置をシークバーで動かせる。⏮で周の頭へ、周の終わりで ▶ を押すと頭から、
 // 「繰り返す」なら周（区間を再生しているときは区間）の終わりで頭へ戻って続ける。
+// 見出しの ⛶ で1本だけを画面いっぱいに、⤓ で保存（SP-10-62。どちらも呼ぶ側の opts.onSolo・onSave がする）。
 'use strict';
 
 const VideoPane = (() => {
@@ -11,6 +12,7 @@ const VideoPane = (() => {
   let until = null;           // ここ（横軸の値）まで来たら止める（区間を再生するとき。SP-10-16）
   let rangeFrom = null;       // 区間を再生しているときの区間の頭（繰り返すときに戻る所）
   let dragging = false;       // シークバーをつかんでいる間は、再生でつまみを動かさない
+  let box = null, soloIdx = null, soundBefore = null;   // 1本だけを大きく出しているときの何本目と、その前の音の入り切り
 
   // 増える一方の xa で x のときの ya（範囲の外は null）
   function interp(xa, ya, x) {
@@ -53,7 +55,7 @@ const VideoPane = (() => {
   function lapSec(seg, v) { return interp(seg._v, seg._t, v); }
 
   // ---------------------------------------------------------------- 1本ぶん
-  function makeSlot(box, name, sound) {
+  function makeSlot(name, sound, idx) {
     const sel = document.createElement('select');
     sel.setAttribute('aria-label', `${name}の動画の周`);
     const snd = document.createElement('label');
@@ -65,9 +67,18 @@ const VideoPane = (() => {
     sw.className = 'vsw';
     const pos = document.createElement('span');
     pos.className = 'vpos';
+    const big = document.createElement('button');
+    big.type = 'button'; big.className = 'pbtn vbig';
+    const save = document.createElement('button');
+    save.type = 'button'; save.className = 'pbtn vsave'; save.textContent = '⤓';
+    save.title = 'この動画を保存する（この周だけか、動画ファイルまるごと）。いつもの再生ソフトで大きく見られます';
+    save.setAttribute('aria-label', `${name}の動画を保存`);
+    for (const b of [big, save]) b.onmousedown = (e) => e.preventDefault();   // 押してもボタンに居残らない（Space が再生に効くように）
+    big.onclick = () => opts.onSolo && opts.onSolo(soloIdx === idx ? null : idx);
+    save.onclick = () => opts.onSave && opts.onSave(idx);
     const head = document.createElement('div');
     head.className = 'vhead';
-    head.append(sw, sel, pos, snd);
+    head.append(sw, sel, pos, snd, save, big);
     const video = document.createElement('video');
     video.preload = 'auto'; video.playsInline = true; video.muted = !sound;
     const miss = document.createElement('div');
@@ -78,8 +89,8 @@ const VideoPane = (() => {
     const wrap = document.createElement('div');
     wrap.className = 'vslot';
     wrap.append(head, frame);
-    box.append(wrap);
-    const slot = { name, sel, cb, sw, pos, video, miss, wrap, key: null, url: null, seg: null, busy: false, want: null };
+    frame.ondblclick = () => { if (lapOf(slot)) big.click(); };
+    const slot = { name, sel, cb, sw, pos, video, miss, wrap, big, save, key: null, url: null, seg: null, busy: false, want: null };
     cb.onchange = () => { video.muted = !cb.checked; };
     sel.onchange = () => { slot.key = sel.value || null; slot.url = null; refresh(); seekAll(lastX); };
     video.addEventListener('loadedmetadata', () => { slot.busy = false; applyWant(slot); });
@@ -89,6 +100,31 @@ const VideoPane = (() => {
   }
 
   function lapOf(slot) { return laps.find((l) => l.key === slot.key) || null; }
+
+  // ⛶ の見た目（大きく出している本は ⤡）
+  function markSolo() {
+    slots.forEach((s, k) => {
+      const me = soloIdx === k;
+      s.wrap.classList.toggle('solo-me', me);
+      s.big.textContent = me ? '⤡' : '⛶';
+      s.big.title = me ? '元の並びに戻す（Esc・ダブルクリックでも）' : 'この動画だけを画面いっぱいに出す（もう一度押すか Esc で戻す。動画のダブルクリックでも）';
+      s.big.setAttribute('aria-label', me ? '元の並びに戻す' : `${s.name}の動画だけを画面いっぱいに出す`);
+    });
+    if (box) box.classList.toggle('solo', soloIdx !== null);
+  }
+  // 1本だけを出す（i：0・1、null で戻す）。音は、どちらかで出していたなら出す本で出し、隠す本は消す。戻すときに元へ
+  function solo(i) {
+    if (i === soloIdx) return;
+    if (soloIdx !== null && soundBefore) slots.forEach((s, k) => { s.cb.checked = soundBefore[k]; s.video.muted = !soundBefore[k]; });
+    soundBefore = null;
+    soloIdx = i;
+    if (i !== null) {
+      soundBefore = slots.map((s) => s.cb.checked);
+      const any = soundBefore.some(Boolean);
+      slots.forEach((s, k) => { s.cb.checked = k === i && any; s.video.muted = !s.cb.checked; });
+    }
+    markSolo();
+  }
 
   // text：文字か、ボタンを含む要素（動画の無い周の知らせ）
   function showMiss(slot, text) {
@@ -302,6 +338,7 @@ const VideoPane = (() => {
       const lap = lapOf(s);
       s.sw.style.background = lap ? opts.color(lap.key) : 'transparent';
       s.wrap.classList.toggle('none', !lap);
+      s.big.disabled = s.save.disabled = !lap;
       if (!lap) {
         s.video.removeAttribute('src'); s.video.load(); s.url = null; s.seg = null; s.pos.textContent = '';
         const note = !told && without.length && opts.missing ? opts.missing(without) : null;
@@ -310,6 +347,7 @@ const VideoPane = (() => {
       }
     }
     if (!lapOf(slots[0])) bar(null);
+    if (soloIdx !== null && !lapOf(slots[soloIdx]) && opts.onSolo) opts.onSolo(null);   // 大きく出していた本の周が外れた
   }
 
   function fillSelects() {
@@ -337,11 +375,27 @@ const VideoPane = (() => {
 
   return {
     // o：{x() 'dist'|'time', color(key), rate() 再生の速さ, onTime(x) 再生中にカーソルを動かす, onPlayState(bool),
-    //     loop() 繰り返すか, bar {seek シークバー, time 時刻, head ⏮}, missing(keys) 動画の無い周の知らせ（要素か null）}
-    init(box, o) {
-      opts = o;
-      slots = [makeSlot(box, '上', true), makeSlot(box, '下', false)];
+    //     loop() 繰り返すか, bar {seek シークバー, time 時刻, head ⏮}, missing(keys) 動画の無い周の知らせ（要素か null）,
+    //     onSolo(i|null) ⛶ を押した（i 本目だけを大きく・null で戻す。呼ぶ側が solo() を呼ぶ）, onSave(i) ⤓ を押した}
+    init(b, o) {
+      opts = o; box = b;
+      slots = [makeSlot('上', true, 0), makeSlot('下', false, 1)];
+      for (const s of slots) box.append(s.wrap);
+      markSolo();
       bindBar();
+    },
+    solo,
+    soloIndex() { return soloIdx; },
+    // i 本目の周の動画を保存するための中身 {label, time_s, parts: [{url, a, b, bytes, secs}]}（a・b は動画の秒）。周が無ければ null
+    clipOf(i) {
+      const lap = slots[i] ? lapOf(slots[i]) : null;
+      if (!lap) return null;
+      const parts = [];
+      for (const seg of lap.video || []) {
+        const a = videoSec(seg, seg.from), b = videoSec(seg, seg.to);
+        if (a !== null && b !== null && b > a) parts.push({ url: seg.url, a, b, bytes: seg.bytes, secs: seg.secs });
+      }
+      return parts.length ? { label: lap.label, time_s: lap.time_s, parts } : null;
     },
     // 重ね合わせの返事を受ける。動画のある周の数を返す
     show(data) {

@@ -59,14 +59,19 @@ def webview2_version():
     return best
 
 
-def pick_folder(out, start=None):
-    """フォルダーを選ぶ窓を出し、選んだ所を out へ書く（exe のときの、別のプロセスでの呼ばれ方）。start：最初に開く所"""
+def pick_folder(out, start=None, save=None):
+    """フォルダーを選ぶ窓を出し、選んだ所を out へ書く（exe のときの、別のプロセスでの呼ばれ方）。start：最初に開く所。
+    save に名前を渡すと、動画を保存する所を選ぶ窓にする（SP-10-62）"""
     import tkinter
     import tkinter.filedialog
     r = tkinter.Tk()
     r.withdraw()
     r.attributes('-topmost', True)
-    got = tkinter.filedialog.askdirectory(title='走行のフォルダー（.ecorun）を選ぶ', initialdir=start or None) or ''
+    if save:
+        got = tkinter.filedialog.asksaveasfilename(title='動画を保存する', initialdir=start or None, initialfile=save,
+                                                   defaultextension='.mp4', filetypes=[('MP4 動画', '*.mp4')]) or ''
+    else:
+        got = tkinter.filedialog.askdirectory(title='走行のフォルダー（.ecorun）を選ぶ', initialdir=start or None) or ''
     Path(out).write_text(got, encoding='utf-8')
     return 0
 
@@ -191,9 +196,10 @@ def main(argv=None):
     ap.add_argument('--port', type=int, default=None, help=f'待つ番号（既定：{server.PORT}。使われていれば空いている番号）')
     ap.add_argument('--pick-folder', metavar='FILE', help=argparse.SUPPRESS)
     ap.add_argument('--pick-start', metavar='DIR', help=argparse.SUPPRESS)
+    ap.add_argument('--pick-save', metavar='NAME', help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.pick_folder:
-        return pick_folder(a.pick_folder, a.pick_start)
+        return pick_folder(a.pick_folder, a.pick_start, a.pick_save)
 
     paths = [str(Path(p).expanduser().resolve()) for p in a.paths]
     if hand_over(paths):          # 走行が無くても、開いている窓を前に出すだけにする（EcoLoggerの「線を直す」から。SP-14-4）
@@ -223,6 +229,21 @@ def main(argv=None):
             got = win.create_file_dialog(webview.FileDialog.FOLDER, directory=start or '', allow_multiple=True)
             return [str(p) for p in got] if got else []
 
+        def save_as(name, start=None):
+            got = win.create_file_dialog(webview.FileDialog.SAVE, directory=start or '', save_filename=name,
+                                         file_types=('MP4 動画 (*.mp4)',))
+            if not got:
+                return None
+            return str(got[0] if isinstance(got, (list, tuple)) else got)
+
+        full = {'on': False}
+
+        def fullscreen(on):
+            # pywebview は画面の全画面（requestFullscreen）を窓に伝えないので、窓のほうを切り替える（SP-10-62）
+            if bool(on) != full['on']:
+                win.toggle_fullscreen()
+                full['on'] = bool(on)
+
         def raise_window():
             try:
                 win.restore()
@@ -234,6 +255,8 @@ def main(argv=None):
 
         srv.store.picker = pick
         srv.store.raiser = raise_window
+        srv.store.saver = save_as
+        srv.store.fullscreener = fullscreen
         STORAGE.mkdir(parents=True, exist_ok=True)
         webview.start(bind_drop, (win, srv.store), gui='edgechromium', private_mode=False, storage_path=str(STORAGE),   # 窓を閉じるまで戻らない
                       icon=str(ICON) if ICON.is_file() else None)   # 渡さないと exe か pythonw.exe の絵（pywebview の winforms が使う）
