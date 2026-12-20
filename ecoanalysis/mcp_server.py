@@ -28,6 +28,7 @@ INSTRUCTIONS = """自作のデータロガー（EcoLogger）の走行を見る�
 - 距離は基準の周の頭からの m（アプリの距離の横軸と同じ）、時刻は周の頭からの秒。gap_s・vs_ref_s は基準の周との差で、＋が遅い
 - 線の形を見たいときは get_trace（CSV）。範囲を絞り、刻みを粗くして行を少なくする
 - 区間（コーナー）ごとの比べは get_sections、周ごとの最大・最小・平均は get_lap_stats
+- 「ここ」と示したいときは show_on_screen で画面のカーソル・範囲を動かし、ひとこと（note）を添える。周の選びは頼まれたときだけ変える
 - 答えはアプリの画面と同じ周の切り方・線・計算チャンネルで出している。アプリを閉じていると呼べない"""
 
 LAPS = {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 8,
@@ -59,6 +60,25 @@ TOOLS = [
      'description': '区間（コーナー）ごとの、周ごとのタイムと基準の周との差・進入と脱出の速さ・区間の頭からブレーキの踏み始めまでの m・'
                     'ボトムの速さとその位置・ボトムの旋回半径。各周のブレーキの踏み始め・離した所（距離・速さ）も',
      'inputSchema': {'type': 'object', 'properties': {'laps': LAPS}}},
+    {'name': 'show_on_screen',
+     'description': '解析アプリの画面を動かして、ユーザーに見せる：周を選ぶ・基準の周を決める・横軸を切り替える・グラフにチャンネルを足す・'
+                    'グラフとコース図を範囲に寄せる・カーソル（グラフ・コース図・動画・G がそろって動く）を置く・上の帯にひとことを出す。'
+                    '位置は基準の周の頭からの距離（*_m、get_view・get_sections・get_trace の dist_m と同じ）か、基準の周の頭からの秒（*_s）。'
+                    '「ここです」と言うときに使う。画面が動かし終えるのを待って、動いたあとの画面（get_view と同じ形）を返す。'
+                    'ユーザーが選んでいた周を入れ替えるので、周を変えるのは頼まれたとき・比べる周を見せる必要があるときだけ',
+     'inputSchema': {'type': 'object', 'properties': {
+         'laps': {**LAPS, 'description': '選ぶ周（"s1:20" の形。画面の選びを入れ替える）。省けば今のまま'},
+         'ref': {'type': 'string', 'description': '基準にする周（laps の中、laps を省けば画面で選んでいる周の中）'},
+         'axis': {'type': 'string', 'enum': ['dist', 'time'], 'description': 'グラフの横軸'},
+         'add_channels': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 8, 'description': 'グラフに足すチャンネル（消しはしない）'},
+         'at_m': {'type': 'number', 'description': 'カーソルを置く所（基準の周の距離 m）'},
+         'at_s': {'type': 'number', 'description': 'カーソルを置く所（基準の周の頭からの秒）'},
+         'from_m': {'type': 'number', 'description': '寄せる範囲の頭（m）。to_m と組で'},
+         'to_m': {'type': 'number', 'description': '寄せる範囲の終わり（m）'},
+         'from_s': {'type': 'number', 'description': '寄せる範囲の頭（秒）。to_s と組で'},
+         'to_s': {'type': 'number', 'description': '寄せる範囲の終わり（秒）'},
+         'note': {'type': 'string', 'maxLength': 200, 'description': '画面の上の帯に「Claude：…」と出すひとこと（何を見てほしいか）'},
+         'front': {'type': 'boolean', 'description': 'アプリの窓を前に出す（ふだんは出さない。ユーザーが頼んだときだけ）'}}}},
     {'name': 'get_lap_stats',
      'description': '走行の全部の周の、チャンネルごとの最大・最小・平均（[最大, 最小, 平均]）。周の番号ごと',
      'inputSchema': {'type': 'object', 'required': ['run', 'channels'], 'properties': {
@@ -116,6 +136,9 @@ def run_tool(base, name, args):
         return json.dumps(out, ensure_ascii=False) + '\n' + csv
     elif name == 'get_sections':
         out = call_app(base, 'ai/sections', {'laps': args.get('laps')})
+    elif name == 'show_on_screen':
+        keys = ('laps', 'ref', 'axis', 'add_channels', 'at_m', 'at_s', 'from_m', 'to_m', 'from_s', 'to_s', 'note', 'front')
+        out = call_app(base, 'ai/show', {k: args[k] for k in keys if args.get(k) is not None})
     elif name == 'get_lap_stats':
         out = call_app(base, 'lapstats', {'id': args.get('run'), 'mode': 'app', 'channels': args.get('channels') or []})
     else:

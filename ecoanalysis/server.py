@@ -66,6 +66,8 @@ class Store:
         self.mode, self.mode_note = 'window', None   # 'browser'：いつものブラウザで開いている
         self.last_seen = None       # 画面から最後に知らせがあった時刻
         self.view = None            # いま画面で見ているもの（AI に見せる。ai.check_view の形。SP-10-65）
+        self.ai_cond = threading.Condition()   # AI が画面で示す頼み（SP-10-66）：置いた頼み・番号・画面が動かし終えた知らせ
+        self.ai_cmd, self.ai_seq, self.ai_done = None, 0, {}
         self.lines = lines.Lines(self.home / 'lines.json')
         self.shifts = shifts.Shifts(self.home / 'shifts.json')    # 走行ごとの線の平行移動（SP-10-17）
         self.formulas = formula.Formulas(self.home / 'channels.json')
@@ -1116,6 +1118,13 @@ class Handler(BaseHTTPRequestHandler):
                                                               body.get('to'), body.get('axis'), body.get('step'))})
                 if path == '/api/ai/sections':
                     return self._json({'ok': True, **ai.sections(self.store, body.get('laps'))})
+                if path == '/api/ai/show':        # 画面で示す（MCP から。画面が動かし終えるまで待つ。SP-10-66）
+                    return self._json({'ok': True, **ai.show(self.store, body)})
+                if path == '/api/ai/take':        # 画面が頼みを取りに来る
+                    return self._json({'ok': True, 'cmd': ai.take(self.store)})
+                if path == '/api/ai/done':        # 画面が動かし終えた
+                    ai.done(self.store, body)
+                    return self._json({'ok': True})
             except (ai.AiError, TypeError) as e:
                 return self._json({'ok': False, 'error': str(e)}, 400)
             return self._json({'ok': False, 'error': 'not found'}, 404)

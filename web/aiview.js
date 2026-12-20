@@ -41,18 +41,32 @@ const AiView = (() => {
     return out;
   }
 
-  // get()：build に渡す o（無ければ null）。send(本文)：裏へ送る（Promise）
-  function start(get, send) {
+  // get()：build に渡す o（無ければ null）。send(本文)：裏へ送る（Promise）。
+  // cmd：AI が画面で示す頼み（SP-10-66）{take() → 頼みか null, run(頼み) → {ok, error?, did?}, done(id, 結果)}（どれも Promise）。
+  // 頼みを動かし終えたら、動いたあとの画面を先に送ってから done を知らせる（AI はそのあと画面を読む）
+  function start(get, send, cmd) {
     clearInterval(timer);
-    timer = setInterval(async () => {
-      if (busy) return;
+    async function push(force) {
       let body;
       try { const o = get(); body = o ? build(o) : null; } catch (e) { return; }
       if (!body) return;
       const s = JSON.stringify(body);
-      if (s === last) return;
-      busy = true;
+      if (s === last && !force) return;
       try { await send(body); last = s; } catch (e) { /* 送れなくても画面は使える。次の回にまた送る */ }
+    }
+    timer = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await push(false);
+        const c = cmd ? await cmd.take() : null;
+        if (c) {
+          let r;
+          try { r = await cmd.run(c); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
+          await push(true);
+          await cmd.done(c.id, r || { ok: true });
+        }
+      } catch (e) { /* つながっていなければ次の回に */ }
       busy = false;
     }, EVERY_MS);
   }

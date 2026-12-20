@@ -467,3 +467,116 @@ def sections(store, laps=None):
         e['brakes'] = brakes
         out['laps'].append(e)
     return out
+
+
+# ---------------------------------------------------------------- 画面で示す（AI → 画面。SP-10-66）
+# AI の頼み（周を選ぶ・カーソルを置く・範囲に寄せる・チャンネルを足す・ひとこと出す）を1つだけ置き、画面が 0.7 秒ごとに
+# 取りに来て（take）、動かし終えたら知らせる（done）。頼んだ側（MCP）は、画面が動かし終えるまで待って、動いたあとの画面を返す
+
+SHOW_WAIT_S = 8.0          # 画面が動かし終えるのを待つ秒（専用の窓は 0.7 秒ごと。裏に回ったブラウザのタブは遅れる）
+MAX_NOTE = 200
+
+
+def _pos(body, m, s):
+    """距離（m）か基準の周の秒のどちらか一方。{'m': …} か {'s': …} か None"""
+    a, b = body.get(m), body.get(s)
+    if not _opt_num(a) or not _opt_num(b):
+        raise AiError(f'{m}・{s} は数')
+    if a is not None and b is not None:
+        raise AiError(f'{m} と {s} はどちらか一方')
+    return None if a is None and b is None else ({'m': float(a)} if a is not None else {'s': float(b)})
+
+
+def check_show(store, body):
+    """show の頼みを確かめてそろえる。形が違う・開いていない周なら AiError"""
+    if not isinstance(body, dict):
+        raise AiError('形が違う')
+    v = store.view or {}
+    mode = v.get('mode') or 'app'
+    out = {'laps': None, 'ref': None, 'axis': None, 'add_channels': None, 'at': None, 'range': None, 'note': None,
+           'front': body.get('front') is True}
+    if body.get('laps') is not None:
+        out['laps'] = _keys(body['laps'], None)
+        for k in out['laps']:
+            _lap(store, k, mode)                   # 開いていない走行・無い周なら AiError
+    ref = body.get('ref')
+    if ref is not None:
+        pool = out['laps'] or v.get('laps') or []
+        if ref not in pool:
+            raise AiError('ref は laps（渡さなければ画面で選んでいる周）の中の周')
+        out['ref'] = ref
+    axis = body.get('axis')
+    if axis is not None and axis not in ('dist', 'time'):
+        raise AiError('axis は dist か time')
+    out['axis'] = axis
+    add = body.get('add_channels')
+    if add is not None:
+        if not isinstance(add, list) or len(add) > 8 or not all(isinstance(c, str) and 0 < len(c) <= 100 for c in add):
+            raise AiError('add_channels は名前の並び（8つまで）')
+        out['add_channels'] = list(dict.fromkeys(add))
+    out['at'] = _pos(body, 'at_m', 'at_s')
+    a, b = _pos(body, 'from_m', 'from_s'), _pos(body, 'to_m', 'to_s')
+    if (a is None) != (b is None):
+        raise AiError('範囲は頭と終わりの両方（from_m と to_m、か from_s と to_s）')
+    if a is not None:
+        if set(a) != set(b):
+            raise AiError('範囲の頭と終わりは同じ単位（m どうしか秒どうし）')
+        if not next(iter(b.values())) > next(iter(a.values())):
+            raise AiError('範囲の終わりは頭より先')
+        out['range'] = [a, b]
+    note = body.get('note')
+    if note is not None:
+        if not isinstance(note, str) or len(note) > MAX_NOTE:
+            raise AiError(f'note は {MAX_NOTE} 字までの文')
+        out['note'] = note.strip() or None
+    if not any(out[k] is not None for k in ('laps', 'ref', 'axis', 'add_channels', 'at', 'range', 'note')):
+        raise AiError('何を示すかがありません（laps・at_m・from_m と to_m・note など）')
+    if not out['laps'] and not v.get('laps') and (out['at'] or out['range'] or out['add_channels'] or out['ref']):
+        raise AiError('画面で周を選んでいないので、laps で周も渡してください')
+    return out
+
+
+def show(store, body, wait=SHOW_WAIT_S):
+    """画面に示してもらい、動かし終えたら動いたあとの画面（view と同じ形）を返す。画面が受け取らなければ AiError"""
+    cmd = check_show(store, body)
+    with store.ai_cond:
+        store.ai_seq += 1
+        cid = cmd['id'] = store.ai_seq
+        store.ai_cmd = cmd
+        store.ai_cond.notify_all()
+        ok = store.ai_cond.wait_for(lambda: cid in store.ai_done, timeout=wait)
+        if not ok:
+            if store.ai_cmd is not None and store.ai_cmd.get('id') == cid:
+                store.ai_cmd = None                # 遅れて取りに来た画面が、古い頼みで動かないように
+            raise AiError('画面が受け取りませんでした（解析アプリの窓が開いているか、ほかの窓で直している途中でないか確かめてください）')
+        res = store.ai_done.pop(cid)
+    if cmd['front'] and store.raiser:
+        try:
+            store.raiser()
+        except Exception:  # noqa: BLE001  前に出せなくても、画面は動いている
+            pass
+    if not res.get('ok'):
+        raise AiError(res.get('error') or '画面で示せませんでした')
+    return {'shown': True, 'did': res.get('did') or [], **view(store)}
+
+
+def take(store):
+    """画面が取りに来る：置いてある頼み（無ければ None）。取ったら消す"""
+    with store.ai_cond:
+        c, store.ai_cmd = store.ai_cmd, None
+        return c
+
+
+def done(store, body):
+    """画面が動かし終えた：{id, ok, error?, did?}"""
+    cid = body.get('id') if isinstance(body, dict) else None
+    if not isinstance(cid, int) or isinstance(cid, bool):
+        raise AiError('id が無い')
+    did = body.get('did') if isinstance(body.get('did'), list) else []
+    err = body.get('error') if isinstance(body.get('error'), str) else None
+    with store.ai_cond:
+        store.ai_done[cid] = {'ok': body.get('ok') is True, 'error': (err or '')[:300] or None,
+                              'did': [str(x)[:200] for x in did[:20]]}
+        for k in [k for k in store.ai_done if k < cid - 20]:   # 待つ人のいない古い知らせは捨てる
+            store.ai_done.pop(k, None)
+        store.ai_cond.notify_all()

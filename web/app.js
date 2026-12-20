@@ -2489,7 +2489,70 @@ AiView.start(() => {
            paint: state.paint.mode === 'value' ? state.paint.ch : state.paint.mode,
            cursor: o ? Chart.cursor() : null, range: o ? Chart.range() : null, full: o ? Chart.span() : null,
            lapTime: (lap, x) => Sync.lapTime(lap, x, 'axis') };
-}, (body) => api('ai/view', body));
+}, (body) => api('ai/view', body), {
+  take: async () => { const j = await api('ai/take', {}); return j.ok ? j.cmd : null; },
+  run: aiShow,
+  done: (id, r) => api('ai/done', { id, ...r }),
+});
+
+// AI（Claude）が画面で示す（SP-10-66。頼みの形は ecoanalysis/ai.py の check_show）：周を選ぶ・基準を決める・横軸・チャンネルを足す・
+// 範囲に寄せる・カーソルを置く・ひとことを上の帯に出す。位置は基準の周の距離（m）か、基準の周の頭からの秒で届く
+function aiX(p) {
+  const o = state.overlay, ref = o && o.laps[o.ref];
+  if (!p || !ref) return null;
+  if (p.m !== undefined) {
+    if (state.x === 'dist') return p.m;
+    const t = ref.track ? interpLine(ref.track.s, ref.track.t, p.m) : null;
+    return t === null ? null : Sync.xOf(ref, t);
+  }
+  return Sync.xOf(ref, p.s);
+}
+async function aiShow(c) {
+  if (state.outedit || state.draft || state.secdraft || state.shiftSid)
+    return { ok: false, error: '線・コース図・区間を直している途中（か線をずらしている途中）なので、画面を動かしません' };
+  const did = [];
+  let redraw = false;
+  if (c.laps) {
+    const bad = c.laps.filter((k) => lapTimeOf(k) === Infinity);
+    if (bad.length) return { ok: false, error: `画面の周の一覧に無い周：${bad.join('、')}` };
+    state.picked = new Set(c.laps);
+    for (const k of [...state.colors.keys()]) if (!state.picked.has(k)) state.colors.delete(k);
+    state.ref = c.ref || ''; state.focus = null;
+    redraw = true; did.push(`周を ${c.laps.join('・')} にした`);
+  } else if (c.ref) {
+    state.ref = c.ref; redraw = true; did.push(`基準を ${c.ref} にした`);
+  }
+  if (c.axis && c.axis !== state.xaxis) {
+    state.xaxis = c.axis;
+    for (const r of document.querySelectorAll('input[name=xaxis]')) r.checked = r.value === c.axis;
+    redraw = true; did.push(`横軸を${c.axis === 'dist' ? '距離' : '時間'}にした`);
+  }
+  if (c.add_channels) {
+    const meta = channelMeta(pickedLaps());
+    const unknown = c.add_channels.filter((n) => !meta.has(n));
+    if (unknown.length) return { ok: false, error: `選んだ周の走行に無いチャンネル：${unknown.join('、')}` };
+    if (state.channels === null) state.channels = DEFAULT_CHANNELS.filter((n) => meta.has(n)).slice(0, 3);   // まだ一度も描いていない画面（renderChannelList と同じ）
+    const add = c.add_channels.filter((n) => !state.channels.includes(n));
+    if (add.length) { setChannels([...state.channels, ...add]); redraw = true; did.push(`グラフに ${add.join('・')} を足した`); }
+  }
+  if (redraw) { paintSwatches(); await renderPicked(); paintSwatches(); }
+  if ((c.at || c.range) && !(state.overlay && state.overlay.laps && state.overlay.laps.length))
+    return { ok: false, error: '周を選んでいないので、位置を示せません' };
+  if (c.range) {
+    const a = aiX(c.range[0]), b = aiX(c.range[1]);
+    if (a === null || b === null) return { ok: false, error: '範囲を基準の周の上に置けません（周の外か、測位が足りない）' };
+    Chart.zoom(a, b); CourseMap.fitRange(a, b);
+    did.push('グラフとコース図をその範囲に寄せた');
+    if (!c.at) cursorTo(a);
+  }
+  if (c.at) {
+    const x = aiX(c.at);
+    if (x === null) return { ok: false, error: 'その位置を基準の周の上に置けません（周の外か、測位が足りない）' };
+    cursorTo(x); did.push('カーソルをそこへ置いた');
+  }
+  if (c.note) { status(`Claude：${c.note}`, 'ok'); did.push('ひとことを上の帯に出した'); }
+  return { ok: true, did };
+}
 VideoPane.init($('vbox'), {
   x: () => state.x, color: colorFor, rate: () => +$('vrate').value,
   onTime: (x) => { Chart.pin(x); setCursors(x); },

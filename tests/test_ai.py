@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -152,6 +154,68 @@ class AiApiTest(unittest.TestCase):
         self.assertIn('min_kmh', l1['sections'][1])
         self.assertTrue(l1['brakes'] and l1['brakes'][0]['section'] == '区2')
 
+    def screen(self, answer, seen):
+        """画面の代わり：頼みを取りに来て、answer(頼み) の結果を知らせる（1つ受けたら終わる）"""
+        def run():
+            for _ in range(100):
+                j = self.api('ai/take', {})[1]
+                if j['cmd']:
+                    seen.append(j['cmd'])
+                    self.api('ai/done', {'id': j['cmd']['id'], **answer(j['cmd'])})
+                    return
+                time.sleep(0.05)
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        return th
+
+    def test_show_round_trip(self):
+        # 画面で示す（SP-10-66）：頼みを置き、画面が取りに来て動かし終えたら、動いたあとの画面を返す
+        self.put_view()
+        seen = []
+        th = self.screen(lambda c: {'ok': True, 'did': ['カーソルをそこへ置いた']}, seen)
+        code, j = self.api('ai/show', {'at_m': 950, 'from_m': 900, 'to_m': 1100, 'note': '1コーナーの手前'})
+        th.join(5)
+        self.assertEqual(code, 200, j)
+        self.assertTrue(j['shown'])
+        self.assertEqual(j['did'], ['カーソルをそこへ置いた'])
+        self.assertIn('screen', j)
+        c = seen[0]
+        self.assertEqual((c['at'], c['range'], c['note']), ({'m': 950.0}, [{'m': 900.0}, {'m': 1100.0}], '1コーナーの手前'))
+        self.assertIsNone(self.api('ai/take', {})[1]['cmd'])          # 取ったら消える
+        # 画面が断れば、その理由を返す
+        th = self.screen(lambda c: {'ok': False, 'error': '区間を直している途中'}, [])
+        code, j = self.api('ai/show', {'laps': [self.k1], 'axis': 'time'})
+        th.join(5)
+        self.assertEqual(code, 400)
+        self.assertIn('区間を直している途中', j['error'])
+
+    def test_show_times_out(self):
+        self.put_view()
+        st = self.srv.store
+        with self.assertRaises(ai.AiError) as e:
+            ai.show(st, {'note': 'だれも取りに来ない'}, wait=0.2)
+        self.assertIn('受け取りませんでした', str(e.exception))
+        self.assertIsNone(st.ai_cmd)                                   # 遅れて来た画面が古い頼みで動かない
+
+    def test_show_rejects_bad_shapes(self):
+        self.put_view()
+        st = self.srv.store
+        for bad in ({}, {'laps': ['x']}, {'laps': [f'{self.sid}:99']}, {'laps': ['s999:1']}, {'ref': f'{self.sid}:3'},
+                    {'axis': 'x'}, {'at_m': 1, 'at_s': 1}, {'at_m': 'a'}, {'from_m': 1}, {'from_m': 1, 'to_s': 2},
+                    {'from_m': 5, 'to_m': 1}, {'note': 'x' * 201}, {'add_channels': 'Speed'}, {'add_channels': ['a'] * 9}):
+            with self.assertRaises(ai.AiError, msg=bad):
+                ai.check_show(st, bad)
+        c = ai.check_show(st, {'laps': [self.k2, self.k1], 'ref': self.k1, 'at_s': 12.5, 'add_channels': ['RPM', 'RPM']})
+        self.assertEqual((c['laps'], c['ref'], c['at'], c['add_channels']), ([self.k2, self.k1], self.k1, {'s': 12.5}, ['RPM']))
+        saved = st.view
+        st.view = None
+        try:
+            with self.assertRaises(ai.AiError):                        # 周を選んでいない画面に位置だけは示せない
+                ai.check_show(st, {'at_m': 10})
+            ai.check_show(st, {'note': 'ひとことだけなら出せる'})
+        finally:
+            st.view = saved
+
 
 class McpTest(unittest.TestCase):
     @classmethod
@@ -198,7 +262,7 @@ class McpTest(unittest.TestCase):
         self.assertEqual(got[0]['result']['protocolVersion'], '2025-06-18')
         self.assertIn('get_view', got[0]['result']['instructions'])
         self.assertEqual({t['name'] for t in got[1]['result']['tools']},
-                         {'get_view', 'get_laps', 'get_trace', 'get_sections', 'get_lap_stats'})
+                         {'get_view', 'get_laps', 'get_trace', 'get_sections', 'get_lap_stats', 'show_on_screen'})
         laps = json.loads(got[2]['result']['content'][0]['text'])
         self.assertEqual(laps['runs'][0]['id'], self.sid)
         head, csv = got[3]['result']['content'][0]['text'].split('\n', 1)
@@ -259,6 +323,28 @@ console.log(JSON.stringify(out));
         # 画面が読む順：aiview.js は app.js より前
         html = (ROOT / 'web' / 'index.html').read_text(encoding='utf-8')
         self.assertLess(html.index('src="aiview.js"'), html.index('src="app.js"'))
+        # 頼みを取りに来る（SP-10-66）：動かし終えたら、動いたあとの画面を送ってから done を知らせる
+        script2 = r'''
+const fs = require('fs'), vm = require('vm');
+const sb = { console, setInterval, clearInterval };
+vm.createContext(sb);
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], 'utf8') + '\nthis.AiView = AiView;', sb);
+const log = [];
+let cursor = 100, given = false;
+const laps = [{ key: 's1:1', ref: true, time_s: 60 }];
+sb.AiView.start(() => ({ mode: 'app', axis: 'dist', align: 'lap', overlay: { laps }, channels: [], cursor, range: null, full: null,
+                         lapTime: (l, x) => x / 10 }),
+  async (b) => { log.push(['view', b.cursor.x]); },
+  { take: async () => { if (given) return null; given = true; return { id: 7, at: { m: 300 } }; },
+    run: async (c) => { cursor = c.at.m; log.push(['run', c.id]); return { ok: true, did: ['x'] }; },
+    done: async (id, r) => { log.push(['done', id, r.ok]); } });
+setTimeout(() => { console.log(JSON.stringify(log)); process.exit(0); }, 1800);
+'''
+        p = subprocess.run([NODE, '-e', script2, str(ROOT / 'web' / 'aiview.js')], capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr.decode('utf-8', 'replace'))
+        self.assertEqual(json.loads(p.stdout)[:4], [['view', 100], ['run', 7], ['view', 300], ['done', 7, True]])
+        html = (ROOT / 'web' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('run: aiShow', html)
         # 送った本文は裏で受け取れる形（ai.check_view が通す）
         ai.check_view(f)
         ai.check_view(z)
