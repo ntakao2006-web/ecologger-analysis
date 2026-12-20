@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import __version__, clip, courses, dynamics, formula, laps, lines, logger, outline, overlay, sections, session, shifts, tiles
+from . import __version__, ai, clip, courses, dynamics, formula, laps, lines, logger, outline, overlay, sections, session, shifts, tiles
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 HOME = Path.home() / '.ecologger-analysis'
@@ -65,6 +65,7 @@ class Store:
         self.notice = None          # 画面に出す知らせ {id, text, problems}（ほかから渡された走行を開けなかったときなど）
         self.mode, self.mode_note = 'window', None   # 'browser'：いつものブラウザで開いている
         self.last_seen = None       # 画面から最後に知らせがあった時刻
+        self.view = None            # いま画面で見ているもの（AI に見せる。ai.check_view の形。SP-10-65）
         self.lines = lines.Lines(self.home / 'lines.json')
         self.shifts = shifts.Shifts(self.home / 'shifts.json')    # 走行ごとの線の平行移動（SP-10-17）
         self.formulas = formula.Formulas(self.home / 'channels.json')
@@ -813,6 +814,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': True, 'cut': clip.ffmpeg() is not None})
             if path == '/api/formulas':
                 return self._json({'ok': True, 'formulas': self.store.formulas.list(), 'help': formula_help()})
+            if path == '/api/ai/view':            # いま画面で見ているもの（MCP から。SP-10-65）
+                return self._json({'ok': True, **ai.view(self.store)})
             return self._json({'ok': False, 'error': 'not found'}, 404)
         if not self._host_ok():
             return self._send(403, b'forbidden', 'text/plain; charset=utf-8')
@@ -1101,6 +1104,21 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001  全画面にできなくても、窓いっぱいには出ている
                     f = None
             return self._json({'ok': True, 'native': bool(f)})
+        if path.startswith('/api/ai/'):           # AI に見せる（SP-10-65）。view は画面から、ほかは MCP から
+            try:
+                if path == '/api/ai/view':
+                    ai.set_view(self.store, body)
+                    return self._json({'ok': True})
+                if path == '/api/ai/laps':
+                    return self._json({'ok': True, **ai.laps(self.store, body.get('run'))})
+                if path == '/api/ai/trace':
+                    return self._json({'ok': True, **ai.trace(self.store, body.get('laps'), body.get('channels'), body.get('from'),
+                                                              body.get('to'), body.get('axis'), body.get('step'))})
+                if path == '/api/ai/sections':
+                    return self._json({'ok': True, **ai.sections(self.store, body.get('laps'))})
+            except (ai.AiError, TypeError) as e:
+                return self._json({'ok': False, 'error': str(e)}, 400)
+            return self._json({'ok': False, 'error': 'not found'}, 404)
         if path == '/api/pick':
             got = self.store.pick()
             return self._json({'ok': True, 'paths': got, 'path': got[0] if got else None})

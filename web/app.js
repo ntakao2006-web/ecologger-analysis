@@ -2481,6 +2481,15 @@ $('mapzfit').onclick = () => CourseMap.fitAll();
 // 押してもボタンに居残らない（居残ると、続けて押す Space が動画の再生でなくボタンを押し直してしまう）
 for (const id of ['mapzin', 'mapzout', 'mapzfit']) $(id).onmousedown = (e) => e.preventDefault();
 Sync.init({ x: () => state.x, align: () => state.align, heads: splitHeads });
+// いま見ているものを裏へ知らせる（AI に見せる。SP-10-65）。コースだけ開いているとき・周を選んでいないときは周の無い形で
+AiView.start(() => {
+  const o = state.overlay && !state.overlay.courseOnly ? state.overlay : null;
+  return { mode: state.mode, axis: state.x, align: state.align, overlay: o,
+           channels: o && state.meta ? state.channels.filter((n) => state.meta.has(n)) : [],
+           paint: state.paint.mode === 'value' ? state.paint.ch : state.paint.mode,
+           cursor: o ? Chart.cursor() : null, range: o ? Chart.range() : null, full: o ? Chart.span() : null,
+           lapTime: (lap, x) => Sync.lapTime(lap, x, 'axis') };
+}, (body) => api('ai/view', body));
 VideoPane.init($('vbox'), {
   x: () => state.x, color: colorFor, rate: () => +$('vrate').value,
   onTime: (x) => { Chart.pin(x); setCursors(x); },
