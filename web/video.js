@@ -4,10 +4,12 @@
 // 下の帯（SP-10-54）：上の動画の周の中の位置をシークバーで動かせる。⏮で周の頭へ、周の終わりで ▶ を押すと頭から、
 // 「繰り返す」なら周（区間を再生しているときは区間）の終わりで頭へ戻って続ける。
 // 見出しの ⛶ で1本だけを画面いっぱいに、⤓ で保存（SP-10-62。どちらも呼ぶ側の opts.onSolo・onSave がする）。
+// 1本の枠には <video> を2つ持つ。見えない方（spare）に隣の動画ファイル（10分ごとの章の次、無ければ周の頭のファイル）を
+// 開いてその所で待たせておき、切れ目に来たら見える方と入れ替える。src を差し替えると読み込み直す間に絵が消えていた（SP-10-67）。
 'use strict';
 
 const VideoPane = (() => {
-  const DRIFT_S = 0.3, FPS = 15;
+  const DRIFT_S = 0.3, FPS = 15, TAIL_S = 0.3;      // TAIL_S：入れ替えるとき、前の方の残りがこれより短ければ鳴らし切る
   let opts = null, laps = [], slots = [], playing = false, raf = 0, lastTick = 0, lastX = null;
   let until = null;           // ここ（横軸の値）まで来たら止める（区間を再生するとき。SP-10-16）
   let rangeFrom = null;       // 区間を再生しているときの区間の頭（繰り返すときに戻る所）
@@ -81,21 +83,32 @@ const VideoPane = (() => {
     head.append(sw, sel, pos, snd, save, big);
     const video = document.createElement('video');
     video.preload = 'auto'; video.playsInline = true; video.muted = !sound;
+    const spare = document.createElement('video');
+    spare.preload = 'auto'; spare.playsInline = true; spare.muted = true;
+    spare.style.visibility = 'hidden';
     const miss = document.createElement('div');
     miss.className = 'vmiss'; miss.hidden = true;
     const frame = document.createElement('div');
     frame.className = 'vframe';
-    frame.append(video, miss);
+    frame.append(video, spare, miss);
     const wrap = document.createElement('div');
     wrap.className = 'vslot';
     wrap.append(head, frame);
     frame.ondblclick = () => { if (lapOf(slot)) big.click(); };
-    const slot = { name, sel, cb, sw, pos, video, miss, wrap, big, save, key: null, url: null, seg: null, busy: false, want: null };
-    cb.onchange = () => { video.muted = !cb.checked; };
+    const slot = { name, sel, cb, sw, pos, video, miss, wrap, big, save, key: null, url: null, seg: null, busy: false, want: null,
+                   spare, spareUrl: null, spareBusy: false, spareWant: null, draining: null };
+    cb.onchange = () => { slot.video.muted = !cb.checked; };
     sel.onchange = () => { slot.key = sel.value || null; slot.url = null; refresh(); seekAll(lastX); };
-    video.addEventListener('loadedmetadata', () => { slot.busy = false; applyWant(slot); });
-    video.addEventListener('seeked', () => { slot.busy = false; applyWant(slot); });
-    video.addEventListener('error', () => { slot.busy = false; showMiss(slot, '動画を読めません'); });
+    // 2つの <video> は入れ替わるので、そのとき見えている方か待たせている方かで分ける
+    for (const el of [video, spare]) {
+      const done = () => { if (el === slot.video) { slot.busy = false; applyWant(slot); } else spareDone(slot); };
+      el.addEventListener('loadedmetadata', done);
+      el.addEventListener('seeked', done);
+      el.addEventListener('error', () => {
+        if (el === slot.video) { slot.busy = false; showMiss(slot, '動画を読めません'); }
+        else { slot.spareUrl = null; slot.spareBusy = false; slot.spareWant = null; }
+      });
+    }
     return slot;
   }
 
@@ -134,18 +147,76 @@ const VideoPane = (() => {
     slot.video.style.visibility = text ? 'hidden' : 'visible';
   }
 
-  // 動画の秒へ動かす。読み込み中・動かしている途中なら、最後の頼みだけを覚えておき、終わったら動かす
+  // 動画の秒へ動かす。読み込み中・動かしている途中なら、最後の頼みだけを覚えておき、終わったら動かす。
+  // 別のファイルへ移るときは、待たせている方がそのファイルを読み終えていれば入れ替える（読み込み直さない）
   function setTime(slot, seg, sec) {
+    if (slot.url !== seg.url && slot.spareUrl === seg.url && !slot.spareBusy && !slot.draining && slot.spare.readyState >= 2) swap(slot);
     if (slot.url !== seg.url) {
       slot.url = seg.url; slot.seg = seg; slot.busy = true; slot.want = sec;
       slot.video.src = seg.url;
+      prefetch(slot);
       return;
     }
     slot.seg = seg;
+    prefetch(slot);
     if (slot.busy) { slot.want = sec; return; }
     if (Math.abs(slot.video.currentTime - sec) < 0.02) return;
     slot.busy = true; slot.want = null;
     slot.video.currentTime = sec;
+  }
+  // 待たせている方を見える方にする。流れていたら流れたまま、音・速さ・見え方も引き継ぐ。
+  // ファイルの終わりで移るときは、前の方を隠したまま終わりまで鳴らしてから止める。カメラの章の頭は 25 ms ほど音が無く、
+  // すぐ止めると、切る所（終わりの 50 ms 手前）からの音の途切れになっていた（SP-10-67。富士 12/19 の 06.mp4 の頭）
+  function swap(slot) {
+    const old = slot.video, nu = slot.spare, was = !old.paused, url = slot.spareUrl;
+    nu.muted = old.muted; nu.playbackRate = old.playbackRate;
+    nu.style.visibility = old.style.visibility || 'visible';
+    old.style.visibility = 'hidden';
+    if (was && old.duration - old.currentTime < TAIL_S) {
+      slot.draining = old;
+      const end = () => drained(slot, old);
+      old.addEventListener('ended', end, { once: true });
+      setTimeout(end, (TAIL_S + 0.2) * 1000);
+    } else quiet(old);
+    slot.video = nu; slot.spare = old;
+    slot.spareUrl = slot.busy ? null : slot.url;      // 動かしている途中だった方は、どこで止まるか分からないので使わない
+    slot.spareBusy = false; slot.spareWant = null;
+    slot.url = url; slot.busy = false; slot.want = null;
+    if (was) nu.play().catch(() => {});
+  }
+  function quiet(el) { el.pause(); el.muted = true; el.playbackRate = 1; }
+  // 終わりまで鳴らしていた前の方を止め、待たせる方に戻す
+  function drained(slot, el) {
+    if (slot.draining !== el) return;
+    slot.draining = null;
+    quiet(el);
+    prefetch(slot);
+  }
+  // 待たせる方に、いま見ている動画の隣（周の中の次のファイル、無ければ周の頭のファイル）を開いてその所へ動かしておく
+  function prefetch(slot) {
+    const lap = lapOf(slot), seg = slot.seg;
+    if (!lap || !seg || slot.draining) return;       // 前の方を鳴らし終えたら呼び直す
+    const list = lap.video || [];
+    const nb = list.find((v) => v.from > seg.from && v.url !== seg.url) || (list[0] && list[0].url !== seg.url ? list[0] : null);
+    if (!nb) return;
+    const sec = videoSec(nb, nb.from);
+    if (sec === null) return;
+    if (slot.spareUrl !== nb.url) {
+      slot.spareUrl = nb.url; slot.spareBusy = true; slot.spareWant = sec;
+      slot.spare.src = nb.url;
+      return;
+    }
+    if (slot.spareBusy) { slot.spareWant = sec; return; }
+    if (Math.abs(slot.spare.currentTime - sec) < 0.02) return;
+    slot.spareBusy = true; slot.spareWant = null;
+    slot.spare.currentTime = sec;
+  }
+  function spareDone(slot) {
+    slot.spareBusy = false;
+    const s = slot.spareWant; slot.spareWant = null;
+    if (s === null || Math.abs(slot.spare.currentTime - s) < 0.02) return;
+    slot.spareBusy = true;
+    slot.spare.currentTime = s;
   }
   function applyWant(slot) {
     if (slot.want === null || slot.busy) return;
@@ -325,7 +396,7 @@ const VideoPane = (() => {
     until = null; rangeFrom = null;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
-    for (const s of slots) { s.video.pause(); s.video.playbackRate = 1; }
+    for (const s of slots) { s.video.pause(); s.video.playbackRate = 1; if (s.draining) drained(s, s.draining); }
     opts.onPlayState(false);
     seekAll(lastX);         // 下の動画のずれを詰めて止める
   }
@@ -342,6 +413,8 @@ const VideoPane = (() => {
       s.big.disabled = s.save.disabled = !lap;
       if (!lap) {
         s.video.removeAttribute('src'); s.video.load(); s.url = null; s.seg = null; s.pos.textContent = '';
+        if (s.draining) drained(s, s.draining);
+        if (s.spareUrl !== null) { s.spare.removeAttribute('src'); s.spare.load(); s.spareUrl = null; s.spareBusy = false; s.spareWant = null; }
         const note = !told && without.length && opts.missing ? opts.missing(without) : null;
         told = told || !!note;
         showMiss(s, note || '周を選んでください');
