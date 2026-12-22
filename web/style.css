@@ -123,6 +123,9 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .laptable tbody tr:nth-child(even) { background: var(--row); }
 .laptable tr.best { background: var(--best); }
 .laptable tr.best .time { font-weight: 700; }
+/* 理論ベストの区間をつないだ周（SP-10-68）：一覧のいちばん下。ふだんの周と分かるよう上に線を引き、周の欄は斜体 */
+.laptable tr.bestrow td { border-top: 1px dashed var(--line); }
+.laptable tr.bestrow td.num:nth-child(3) { font-style: italic; color: var(--muted); }
 /* 周の選び方（SP-10-56）：行を押して選ぶ。選んだ行はその周の線の色で薄く塗り（app.js の paintSwatches）、基準の周に ★、比べる周は字を太く */
 .laptable tr[data-key] { cursor: pointer; user-select: none; }
 .laptable tr[data-key]:hover td { background: rgba(127, 127, 127, 0.12); }

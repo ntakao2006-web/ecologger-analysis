@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import __version__, ai, clip, courses, dynamics, formula, laps, lines, logger, outline, overlay, sections, session, shifts, tiles
+from . import __version__, ai, clip, courses, dynamics, formula, laps, lines, logger, outline, overlay, sections, session, shifts, stitch, tiles
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 HOME = Path.home() / '.ecologger-analysis'
@@ -38,6 +38,11 @@ RANGE = re.compile(r'^bytes=(\d*)-(\d*)$')
 KEEP = courses.KEEP     # スタート／ゴールの線を今のファイルのままにする印（Store の中では courses が関数の名前になるので別名）
 mimetypes.add_type('text/javascript', '.js')
 mimetypes.add_type('video/mp4', '.mp4')
+
+
+def _lap_no(v):
+    """前回の続きに覚える周の番号：数か 'best'（理論ベストの区間をつないだ周。SP-10-68）"""
+    return v == stitch.BEST or isinstance(v, int) and not isinstance(v, bool)
 
 
 def _stamp(path):
@@ -302,22 +307,63 @@ class Store:
             return {'ok': True, 'app': 'ecologger-analysis', 'version': __version__, 'rev': self.rev,
                     'mode': self.mode, 'mode_note': self.mode_note, 'notice': self.notice}
 
-    def _items(self, picks, mode):
-        """picks：[{id, lap}] → overlay.compare の items（走行の平行移動つき）。周が見つからなければ KeyError"""
-        items = []
+    def _same_course(self, sid):
+        """走行 sid と同じコースの開いている走行 [(id, item)]（sid を先に）。開いていなければ KeyError"""
         with self.lock:
-            for p in picks:
-                it = self.items.get(p.get('id')) if isinstance(p, dict) else None
-                if it is None:
-                    raise KeyError(f'開いていない走行：{p!r}'[:200])
-                use_app = mode == 'app' and it['laps'] is not None
-                pool = it['laps'] if use_app else it['session'].laps
-                lap = next((x for x in pool if x['lap'] == p.get('lap')), None)
-                if lap is None:
-                    raise KeyError(f'{it["session"].title} に {p.get("lap")}周目が無い')
-                items.append({'key': f'{p["id"]}:{lap["lap"]}', 'label': f'{it["session"].title} {lap["lap"]}周',
-                              'session': it['session'], 'lap': lap, 'sid': p['id'], 'shift': self.shifts.get(it['key'])})
+            it = self.items.get(sid)
+            if it is None:
+                raise KeyError(f'開いていない走行：{sid!r}'[:200])
+            course = (it['session'].meta.get('course') or {}).get('name')
+            return [(sid, it)] + [(k, x) for k, x in self.items.items() if k != sid and course and
+                                  (x['session'].meta.get('course') or {}).get('name') == course]
+
+    def theory(self, sid, mode='app'):
+        """走行 sid のコースの、理論ベストの区間をつないだ周（SP-10-68。stitch.py）。
+        overlay.compare の item の形に、plan（どの区間をどの周から）・heads（区間の頭の秒）・sessions・lap（周の dict）を足したもの。
+        作れなければ KeyError（理由）"""
+        if mode != 'app':
+            raise KeyError('理論ベストの周は、コースの線で切った周のときだけ作れます')
+        same = self._same_course(sid)
+        with self.lock:
+            runs = [(k, list(x['laps'] or [])) for k, x in same]
+            sess = {k: x['session'] for k, x in same}
+            moved = {k: self.shifts.get(x['key']) for k, x in same}
+            splits, names = same[0][1].get('splits') or [], same[0][1].get('split_names') or []
+        p = stitch.plan(runs)
+        if p is None:
+            raise KeyError('区間かセクターのタイムがそろった周が無いので、理論ベストの周を作れません')
+        s, heads = stitch.build(p, sess, moved, f'理論ベスト（{p["name"]}）')
+        lap = stitch.lap_of(p, heads)
+        if p['kind'] == 'splits' and s.gnss is not None:
+            sections.metrics(s, [lap], dynamics.from_gnss(s.gnss))
+        return {'key': f'{sid}:{stitch.BEST}', 'label': f'理論ベスト（{p["name"]}）', 'session': s, 'lap': lap, 'sid': None,
+                'shift': None, 'plan': p, 'heads': heads, 'sessions': sess, 'splits': splits if p['kind'] == 'splits' else [],
+                'split_names': names if p['kind'] == 'splits' else []}
+
+    def _items(self, picks, mode):
+        """picks：[{id, lap}] → overlay.compare の items（走行の平行移動つき）。周が見つからなければ KeyError。
+        lap が 'best' なら、その走行のコースの理論ベストの区間をつないだ周（SP-10-68）"""
+        items = []
+        for p in picks:
+            if isinstance(p, dict) and p.get('lap') == stitch.BEST:
+                items.append(self.theory(p.get('id'), mode))
+                continue
+            items += self._one_item(p, mode)
         return items
+
+    def _one_item(self, p, mode):
+        """picks の1つ（走行の周）→ [item]"""
+        with self.lock:
+            it = self.items.get(p.get('id')) if isinstance(p, dict) else None
+            if it is None:
+                raise KeyError(f'開いていない走行：{p!r}'[:200])
+            use_app = mode == 'app' and it['laps'] is not None
+            pool = it['laps'] if use_app else it['session'].laps
+            lap = next((x for x in pool if x['lap'] == p.get('lap')), None)
+            if lap is None:
+                raise KeyError(f'{it["session"].title} に {p.get("lap")}周目が無い')
+            return [{'key': f'{p["id"]}:{lap["lap"]}', 'label': f'{it["session"].title} {lap["lap"]}周',
+                     'session': it['session'], 'lap': lap, 'sid': p['id'], 'shift': self.shifts.get(it['key'])}]
 
     def overlay(self, picks, mode, channels, ref=None, paint=None, mark='Speed', gsrc=None):
         """picks：[{id, lap}]。mode：'app'（コースの線で切った周）か 'logger'。周が見つからなければ KeyError"""
@@ -328,6 +374,9 @@ class Store:
             return formula.compute(names, s.channels, s.t, rows, compiled)
         out = overlay.compare(items, channels, ref, calc, paint, mark, gsrc)
         for item, lap in zip(items, out['laps']):
+            if item.get('plan'):
+                lap['video'], lap['shift'], lap['stitch'] = theory_videos(item), [0.0, 0.0], stitch_info(item)
+                continue
             lap['video'] = lap_videos(item['sid'], item['session'], item['lap'])
             lap['shift'] = list(item['shift'])
         return out
@@ -356,7 +405,7 @@ class Store:
             raise ValueError('周を選んでください')
         if items[ref]['sid'] == sid:
             raise ValueError('基準の周の走行は、ほかを合わせる相手なので自動では動かせません（矢印キーなら動かせます）')
-        target = [i for i, x in enumerate(items) if x['sid'] == sid]
+        target = [i for i, x in enumerate(items) if x['sid'] == sid]       # つないだ周（sid が None）は動かさない
         if not target:
             raise ValueError('その走行の周を選んでいません')
         r = overlay.align(items, ref, target)
@@ -605,8 +654,13 @@ class Store:
             out = [summary(sid, it) for sid, it in self.items.items()]
             groups = {}
             for sid, it in self.items.items():
-                groups.setdefault((it['session'].meta.get('course') or {}).get('name') or sid, []).append(it)
-            stats = {k: sections.summarize([x['laps'] for x in v], [x.get('rolling') for x in v]) for k, v in groups.items()}
+                groups.setdefault((it['session'].meta.get('course') or {}).get('name') or sid, []).append((sid, it))
+            stats = {k: sections.summarize([x['laps'] for _, x in v], [x.get('rolling') for _, x in v]) for k, v in groups.items()}
+            for k, v in groups.items():          # 理論ベストの周をつなげるなら、どの区間をどの周から取るか（SP-10-68）
+                p = stitch.plan([(sid, x['laps']) for sid, x in v])
+                stats[k]['stitch'] = None if p is None else {
+                    'kind': p['kind'], 'name': p['name'], 'time_s': p['time_s'],
+                    'pieces': [{'i': pc['i'], 'sid': pc['sid'], 'lap': pc['lap'], 'time_s': pc['time_s']} for pc in p['pieces']]}
         for x in out:
             x['stats'] = stats.get(x['course'] or x['id'])
         return out
@@ -640,7 +694,7 @@ class Store:
         # もう無い走行（消した・動かした）は落とす
         paths = [p for p in o['paths'] if isinstance(p, str) and (Path(p) / 'session.json').is_file()][:LAST_KEEP]
         laps = [x for x in (o.get('laps') if isinstance(o.get('laps'), list) else [])
-                if isinstance(x, list) and len(x) == 2 and x[0] in paths and isinstance(x[1], int) and not isinstance(x[1], bool)]
+                if isinstance(x, list) and len(x) == 2 and x[0] in paths and _lap_no(x[1])]
         return {'paths': paths, 'laps': laps[:LAST_LAPS]}
 
     def save_last(self, paths, laps):
@@ -648,7 +702,7 @@ class Store:
         if not isinstance(paths, list) or not isinstance(laps, list) or not all(isinstance(p, str) for p in paths):
             raise ValueError('paths・laps の形が違う')
         paths = paths[:LAST_KEEP]
-        if not all(isinstance(x, list) and len(x) == 2 and x[0] in paths and isinstance(x[1], int) and not isinstance(x[1], bool) for x in laps):
+        if not all(isinstance(x, list) and len(x) == 2 and x[0] in paths and _lap_no(x[1]) for x in laps):
             raise ValueError('laps の形が違う')
         try:
             self.home.mkdir(parents=True, exist_ok=True)
@@ -729,6 +783,27 @@ def lap_videos(sid, s, lap):
                     'sync': [[round(sync[k][0], 3), round(sync[k][1] - lap['start'], 3)] for k in range(a, b + 1)]})
     out.sort(key=lambda x: x['from'])
     return out
+
+
+def theory_videos(item):
+    """つないだ周（Store.theory）の動画。区間ごとに、選んだ周の動画のその区間の所を並べる"""
+    p, sess = item['plan'], item['sessions']
+    vids = [lap_videos(pc['sid'], sess[pc['sid']], {'start': pc['lap_start'], 'end': pc['lap_end']}) for pc in p['pieces']]
+    out = stitch.videos(p, vids, item['heads'])
+    for v in out:                       # 動画の見出しに「どの周の所か」を出す
+        v['src']['label'] = f"{sess[v['src']['sid']].title} {v['src']['lap']}周"
+    return out
+
+
+def stitch_info(item):
+    """つないだ周の {kind, name, splits, sec, pieces: [{i, sid, lap, label, from, to, time_s}]}。
+    pieces は区間ごとの出どころ（from・to はつないだ周の頭からの秒）。splits・sec は区間の表の数（区間でつないだときだけ）"""
+    h, lap, sess = item['heads'], item['lap'], item['sessions']
+    pieces = [{'i': pc['i'], 'sid': pc['sid'], 'lap': pc['lap'], 'label': f"{sess[pc['sid']].title} {pc['lap']}周",
+               'from': round(h[k], 3), 'to': round(h[k + 1], 3), 'time_s': pc['time_s']}
+              for k, pc in enumerate(item['plan']['pieces'])]
+    return {'kind': item['plan']['kind'], 'name': item['plan']['name'], 'splits': lap.get('splits'), 'sec': lap.get('sec'),
+            'pieces': pieces}
 
 
 def formula_help():

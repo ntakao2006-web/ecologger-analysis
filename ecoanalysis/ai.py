@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-KEY = re.compile(r'^s\d{1,6}:\d{1,5}$')
+KEY = re.compile(r'^s\d{1,6}:(\d{1,5}|best)$')     # 'best' は理論ベストの区間をつないだ周（SP-10-68）
 MAX_LAPS = 8               # 重ねられる周の数（画面の MAX_PICK と同じ）
 MAX_CHANNELS = 24
 DEFAULT_ROWS = 300         # get_trace の刻みを決めないときの行の数の目安
@@ -93,8 +93,9 @@ def set_view(store, body):
 # ---------------------------------------------------------------- 下ごしらえ
 
 def _split(key):
+    """'s1:20' → ('s1', 20)。's1:best'（理論ベストの区間をつないだ周）→ ('s1', 'best')"""
     sid, n = key.rsplit(':', 1)
-    return sid, int(n)
+    return sid, n if n == 'best' else int(n)
 
 
 def _keys(laps, fallback):
@@ -102,7 +103,7 @@ def _keys(laps, fallback):
     if laps is None:
         laps = fallback
     if not isinstance(laps, list) or not laps:
-        raise AiError('周を選んでいません（画面で周を選ぶか、laps に "s1:20" の形で渡してください）')
+        raise AiError('周を選んでいません（画面で周を選ぶか、laps に "s1:20" の形で渡してください。"s1:best" は理論ベストの区間をつないだ周）')
     if len(laps) > MAX_LAPS or not all(isinstance(k, str) and KEY.match(k) for k in laps):
         raise AiError(f'laps は "s1:20" の形で {MAX_LAPS}周まで')
     return list(dict.fromkeys(laps))
@@ -140,6 +141,12 @@ def _item(store, sid):
 def _lap(store, key, mode):
     """周の dict（アプリで切った周か、ロガーの周）"""
     sid, n = _split(key)
+    if n == 'best':
+        try:
+            t = store.theory(sid, mode)
+        except KeyError as e:
+            raise AiError(str(e.args[0])) from e
+        return t, t['lap']
     it = _item(store, sid)
     pool = it['laps'] if mode == 'app' and it['laps'] is not None else it['session'].laps
     lap = next((x for x in pool if x['lap'] == n), None)
@@ -228,6 +235,15 @@ def _run_brief(x):
             'theory_best_s': sp.get('theory') or (st.get('sectors') or {}).get('theory'),
             'rolling_best_s': sp.get('rolling'),
             'sections': len(x.get('splits') or []) + 1 if x.get('splits') else 0, 'videos': x['videos']}
+
+
+def _stitched(x):
+    """理論ベストの区間をつないだ周（'<走行>:best'）が、どの区間をどの周から取ったか。つなげなければ None"""
+    st = (x.get('stats') or {}).get('stitch')
+    if not st:
+        return None
+    return {'key': f"{x['id']}:best", 'by': st['name'], 'time_s': st['time_s'],
+            'from': [{'part': pc['i'] + 1, 'lap': f"{pc['sid']}:{pc['lap']}", 'time_s': pc['time_s']} for pc in st['pieces']]}
 
 
 def _channels_of(store, sids):
@@ -348,7 +364,8 @@ def laps(store, run=None):
         out.append({**_run_brief(x), 'line_name': x['line_name'], 'lap_reason': x['laps']['app_reason'],
                     'columns': cols, 'rows': rows,
                     'theory': {'sectors': ((x.get('stats') or {}).get('sectors') or {}).get('best'),
-                               'sections': ((x.get('stats') or {}).get('splits') or {}).get('best')}})
+                               'sections': ((x.get('stats') or {}).get('splits') or {}).get('best'),
+                               'stitched': _stitched(x)}})
     if run and not out:
         raise AiError(f'開いていない走行：{run}')
     return {'runs': out}

@@ -186,6 +186,8 @@ function paintSwatches() {
 const PICK_HELP = '行を押す：比べる周にする（基準はそのまま）\nCtrl＋押す・チェック：周を足す・外す（8周まで）\n★・右クリック：基準にする\n↑ ↓：比べる周を上・下の周へ送る';
 function pickSel() { return { picked: [...state.picked], ref: state.ref, focus: state.focus || null }; }
 function lapTimeOf(key) {
+  const b = bestOf(key);
+  if (b) return b.st.time_s;
   const i = key.lastIndexOf(':'), s = state.sessions.find((x) => x.id === key.slice(0, i));
   const lap = s && lapsOf(s).find((x) => String(x.lap) === key.slice(i + 1));
   return lap ? lap.time_s : Infinity;
@@ -294,6 +296,8 @@ function lapTable(g, best, items) {
     }
     for (const it of rows) body.append(lapRow(it, best, nsec, vals, runCol));
   });
+  const br = bestRow(g, best, nsec, vals, runCol);
+  if (br) body.append(br);
   const wrap = el('div', { class: 'tablewrap' }, el('table', { class: 'laptable' }, el('thead', {}, head), body));
   if (vals && vals.note) return el('div', {}, wrap, el('p', { class: 'note' }, vals.note));
   return wrap;
@@ -362,6 +366,37 @@ function lapRow({ s, x }, best, nsec, vals, runCol) {
     marks.push(el('span', { class: 'mark warn', title: `ロガーのタイム ${lapTime(x.logger.time_s)}` }, `ロガーと ${x.logger.diff_ms > 0 ? '+' : ''}${x.logger.diff_ms}ms`));
   }
   row.append(el('td', { class: 'marks' }, ...marks));
+  return row;
+}
+
+// 周の一覧のいちばん下に、理論ベストの区間をつないだ周の1行（SP-10-68）。ふだんの周の行と同じく、押す・Ctrl＋押す・★で選ぶ
+function bestRow(g, best, nsec, vals, runCol) {
+  const key = `${g.sessions[0].id}:${BEST}`, b = bestOf(key);
+  if (!b) return null;
+  const st = b.st, from = bestSources(st);
+  const cb = el('input', { type: 'checkbox', 'aria-label': '理論ベストの区間をつないだ周を選ぶ' });
+  cb.checked = state.picked.has(key);
+  cb.onchange = () => pickToggle(key);
+  const star = el('button', { type: 'button', class: 'star', 'aria-label': '理論ベストの区間をつないだ周を基準にする' }, '☆');
+  star.onclick = () => pickBase(key);
+  const row = el('tr', { class: 'bestrow', 'data-key': key,
+    title: `理論ベスト（${st.name}）：${st.name}ごとに一番速かった周の、その${st.name}を周の頭から順につないだ周。` +
+      `グラフ・コース図・動画もつないで出します（動画は${st.name}の境目で周が切り替わります）\n${st.pieces.map((p) => `${st.name}${p.i + 1}：${p.lap}周 ${p.time_s.toFixed(3)}`).join('\n')}` },
+    el('td', {}, cb), el('td', { class: 'star' }, star), el('td', { class: 'num' }, '理論'));
+  row.onclick = (e) => {
+    if (e.target === cb || e.target === star || window.getSelection().toString()) return;
+    if (e.ctrlKey || e.metaKey) pickToggle(key); else pickClick(key);
+  };
+  row.oncontextmenu = (e) => { e.preventDefault(); pickBase(key); };
+  if (runCol) row.append(el('td', { class: 'run' }, ''));
+  row.append(el('td', { class: 'num time' }, lapTime(st.time_s)),
+    el('td', { class: 'num diff' }, best ? gap(st.time_s - best.lap) : ''));
+  for (let i = 0; i < nsec; i++) {
+    const v = st.kind === 'sectors' ? (st.pieces[i] || {}).time_s : null;
+    row.append(el('td', { class: 'num sec' + (v !== null && v !== undefined ? ' sbest' : '') }, v !== null && v !== undefined ? v.toFixed(3) : '—'));
+  }
+  if (vals) for (const c of vals.cols) row.append(el('td', { class: 'num val' }, '—'));
+  row.append(el('td', { class: 'marks' }, el('span', { class: 'mark', title: `${st.name}ごとに、どの周から取ったか` }, `${from}から`)));
   return row;
 }
 
@@ -528,9 +563,16 @@ function sectionLaps() {
   const ref = picks.find((p) => p.key === refKey) || picks.slice().sort((a, b) => a.time_s - b.time_s)[0];
   if (!ref) return { ref: null, laps: [] };
   const course = ref.s.course || ref.s.id;
-  const rows = picks.filter((p) => (p.s.course || p.s.id) === course).map((p) => ({ ...p, x: lapsOf(p.s).find((x) => x.lap === p.lap) }));
+  const rows = picks.filter((p) => (p.s.course || p.s.id) === course).map((p) => ({ ...p, x: p.best ? bestLap(p.key) : lapsOf(p.s).find((x) => x.lap === p.lap) }));
   rows.sort((a, b) => (a.key === ref.key ? -1 : b.key === ref.key ? 1 : 0));
   return { ref, laps: rows.filter((r) => r.x && r.x.sec && r.x.sec.length).slice(0, SEC_LAPS) };
+}
+
+// つないだ周の区間の数（重ね合わせの返事の stitch から。区間でつないだときだけ）。区間の表の行に使う
+function bestLap(key) {
+  const l = state.overlay && state.overlay.laps.find((x) => x.key === key);
+  const st = l && l.stitch;
+  return st && st.sec ? { lap: BEST, time_s: l.time_s, splits: st.splits, sec: st.sec } : null;
 }
 
 function renderSections() {
@@ -547,6 +589,7 @@ function renderSections() {
     '前後Gもブレーキも無い記録では、直線の最高速の所に置きます。線はコースごとに、使っている線の版（版を使っていなければ、その場で置いた分）に残ります' },
   splits.length ? '区間を置き直す' : '区間を自動で置く');
   auto.onclick = () => sectionRequest('auto', { id: ref.id, lap: ref.lap }, auto);
+  if (ref.best) { auto.disabled = true; auto.title = '理論ベストのつないだ周には区間の線を置けません。ふだんの周を基準にしてください'; }
   const edit = el('button', { type: 'button', title: '区間の線を手で足す・消す・動かし、区間に名前を付けます（地図の線はつかんで動かせます）' }, '区間を直す');
   edit.onclick = startSecEdit;
   edit.disabled = !s.course || !state.refSession;
@@ -590,8 +633,8 @@ function renderSections() {
       }
       const tr = el('tr', { class: 'secrow' + (k === 0 ? ' secfirst' : ''), title: '押すと、地図・グラフ・動画をこの区間へ動かします' },
         el('td', { class: 'sec' }, ...(k === 0 ? [playBtn(i, n), String(i + 1) + ((s.split_names || [])[i] ? ' ' + s.split_names[i] : '')] : [''])),
-        el('td', { class: 'num', title: `${r.s.title} ${r.lap}周${k === 0 ? '（基準）' : ''}` },
-           el('span', { class: 'lapdot', style: `background:${colorFor(r.key)}` }), String(r.lap)),
+        el('td', { class: 'num', title: `${r.best ? r.s.title : `${r.s.title} ${r.lap}周`}${k === 0 ? '（基準）' : ''}` },
+           el('span', { class: 'lapdot', style: `background:${colorFor(r.key)}` }), r.best ? '理論' : String(r.lap)),
         el('td', { class: cls }, has(t) ? t.toFixed(3) : '—'),
         el('td', { class: 'num diff' }, has(best) && has(t) ? gap(t - best) : ''),
         el('td', { class: 'num' }, num(m.entry)), brakeCell,
@@ -608,7 +651,7 @@ function renderSections() {
   }
   box.append(el('div', { class: 'tablewrap' }, el('table', { class: 'laptable sectable' }, el('thead', {}, thead), body)));
   box.append(el('p', { class: 'note' }, `行を押すとその区間へ、ブレーキの数を押すと2周の動画をその瞬間で並べます。区間1はコントロールラインから最初の区間の線まで。区間の線は地図に「区2」などの札で出ます。` +
-    `色：紫＝その区間のベスト、緑・赤＝基準の周（${refRow.lap}周）より速い・遅い。選んだ周のうち${SEC_LAPS}周まで`));
+    `色：紫＝その区間のベスト、緑・赤＝基準の周（${refRow.best ? '理論ベスト' : refRow.lap + '周'}）より速い・遅い。選んだ周のうち${SEC_LAPS}周まで`));
 }
 
 // ---------------------------------------------------------------- 伸びしろの大きい区間（SP-10-41・仕様 3-7）
@@ -1011,10 +1054,46 @@ function colorFor(key) {
   return getComputedStyle(document.body).getPropertyValue('--s' + state.colors.get(key)).trim();
 }
 
+// ---------------------------------------------------------------- 理論ベストの区間をつないだ周（SP-10-68。裏は ecoanalysis/stitch.py）
+// 区間（無ければセクター）ごとに一番速かった周の、その区間の記録・測位・動画を周の頭から順につないだ1本の周。
+// key は '<そのコースの周の一覧の最初の走行>:best'。ふだんの周と同じように選び・基準にし・重ね・動画を流せる
+const BEST = 'best';
+function isBestKey(k) { return typeof k === 'string' && k.endsWith(':' + BEST); }
+// つないだ周の {s（key の走行）, st（stats.stitch：どの区間をどの周から）}。つなげない（コースの線で切っていない・タイムがそろわない）なら null
+function bestOf(key) {
+  if (!isBestKey(key) || state.mode !== 'app') return null;
+  const s = state.sessions.find((x) => x.id === key.slice(0, -BEST.length - 1));
+  const st = s && s.laps.app && s.stats && s.stats.stitch;
+  return st ? { s, st } : null;
+}
+// つないだ周の「走行」：key の走行に、同じコースの走行のチャンネルを全部足したもの（チャンネルの一覧・凡例に使う）
+function bestSession(b) {
+  const same = state.sessions.filter((x) => (x.course || x.id) === (b.s.course || b.s.id));
+  const seen = new Set(), channels = [];
+  for (const x of same) for (const c of x.channels) if (!seen.has(c.name)) { seen.add(c.name); channels.push(c); }
+  return { ...b.s, title: `理論ベスト（${b.st.name}）`, channels };
+}
+// つないだ周が、どの周から何区間ずつ取ったか（「17周×3・19周×2」）。同じ番号の周がほかの走行にもあるときは、走行の日時を前に
+function bestSources(st) {
+  const count = new Map();
+  for (const p of st.pieces) {
+    const s = state.sessions.find((x) => x.id === p.sid);
+    const clash = s && state.sessions.some((x) => x.id !== s.id && (x.course || x.id) === (s.course || s.id) && lapsOf(x).some((y) => y.lap === p.lap));
+    const name = `${clash ? shortWhen(s.t0_utc) + ' ' : ''}${p.lap}周`;
+    count.set(name, (count.get(name) || 0) + 1);
+  }
+  return [...count].map(([n, k]) => (k > 1 ? `${n}×${k}` : n)).join('・');
+}
+
 // 選んだ周（選んだ順）。いまの切り方に無い周は外す
 function pickedLaps() {
   const out = [];
   for (const key of state.picked) {
+    if (isBestKey(key)) {
+      const b = bestOf(key);
+      if (b) out.push({ key, id: b.s.id, lap: BEST, best: true, s: bestSession(b), time_s: b.st.time_s });
+      continue;
+    }
     const [id, n] = key.split(':');
     const s = state.sessions.find((x) => x.id === id);
     const lap = s && lapsOf(s).find((x) => String(x.lap) === n);
@@ -1131,7 +1210,7 @@ function renderRefList(picks) {
   const sel = $('refsel');
   sel.textContent = '';
   sel.append(el('option', { value: '' }, '一番速い周'));
-  for (const p of picks) sel.append(el('option', { value: p.key }, `${p.s.title} ${p.lap}周（${lapTime(p.time_s)}）`));
+  for (const p of picks) sel.append(el('option', { value: p.key }, `${p.best ? p.s.title : `${p.s.title} ${p.lap}周`}（${lapTime(p.time_s)}）`));
   if (!picks.some((p) => p.key === state.ref)) state.ref = '';
   sel.value = state.ref;
 }
@@ -1141,7 +1220,13 @@ function renderLegend(data) {
   box.textContent = '';
   for (const lap of data.laps) {
     box.append(el('span', { class: 'lg' + (lap.ref ? ' ref' : '') }, el('i', { style: `background:${colorFor(lap.key)}` }),
-      `${lap.label}　${lapTime(lap.time_s)}${lap.ref ? '（基準）' : ''}${!lap.ref && data.distance && !lap.delta ? '（測位が足りず距離で合わせられない）' : ''}`));
+      `${lap.label}　${lapTime(lap.time_s)}${lap.ref ? '（基準）' : ''}${!lap.ref && data.distance && !lap.delta ? '（測位が足りず距離で合わせられない）' : ''}`,
+      lap.stitch ? el('span', { class: 'diff', title: lap.stitch.pieces.map((p) => `${lap.stitch.name}${p.i + 1}：${p.label} ${p.time_s.toFixed(3)}`).join('\n') },
+        `（${bestSources(lap.stitch)}から）`) : ''));
+    const miss = lap.stitch ? lap.stitch.pieces.filter((p) => !(lap.video || []).some((v) => v.src && v.src.parts.includes(p.i))) : [];
+    if (miss.length && (lap.video || []).length) {
+      box.append(el('span', { class: 'note' }, `理論ベストの${miss.map((p) => `${lap.stitch.name}${p.i + 1}（${p.label}）`).join('・')}は動画がありません`));
+    }
   }
   if (!data.distance) box.append(el('span', { class: 'note' }, '基準の周の測位が足りないので、横軸は時間だけです'));
   const why = new Map();
@@ -1223,7 +1308,7 @@ function refIndex(picks) {
 // 重ね合わせを頼み直す。「基準に合わせる」は、その走行の選んだ周の線を基準の周の線へ横のずれが最小になるよう動かす
 function shiftOf(sid) {
   if (state.shiftWant && state.shiftWant.id === sid) return [state.shiftWant.e, state.shiftWant.n];
-  const l = state.overlay && state.overlay.laps.find((x) => x.key.startsWith(sid + ':'));
+  const l = state.overlay && state.overlay.laps.find((x) => x.key.startsWith(sid + ':') && !x.stitch);
   return l && l.shift ? l.shift : [0, 0];
 }
 function fmtShift(v) { return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}`; }
@@ -1858,8 +1943,8 @@ function saveLast() {
   clearTimeout(lastTimer);
   lastTimer = setTimeout(async () => {
     const byId = new Map(state.sessions.map((s) => [s.id, s.path]));
-    const laps = [...state.picked].map((k) => { const i = k.lastIndexOf(':'); return [byId.get(k.slice(0, i)), Number(k.slice(i + 1))]; })
-      .filter(([p, n]) => p && Number.isInteger(n));
+    const laps = [...state.picked].map((k) => { const i = k.lastIndexOf(':'), n = k.slice(i + 1); return [byId.get(k.slice(0, i)), n === BEST ? n : Number(n)]; })
+      .filter(([p, n]) => p && (Number.isInteger(n) || n === BEST));
     state.last = { paths: state.sessions.map((s) => s.path), laps };
     renderResume();
     try { await api('last', state.last); } catch (e) { /* 覚えられなくてもよい */ }
@@ -1892,7 +1977,7 @@ async function resume() {
     for (const p of last.paths) if (!state.sessions.some((s) => s.path === p)) await openPath(p);
     for (const [p, n] of last.laps) {
       const s = state.sessions.find((x) => x.path === p);
-      if (s && state.picked.size < MAX_PICK && lapsOf(s).some((x) => x.lap === n)) state.picked.add(`${s.id}:${n}`);
+      if (s && state.picked.size < MAX_PICK && (n === BEST ? bestOf(`${s.id}:${n}`) : lapsOf(s).some((x) => x.lap === n))) state.picked.add(`${s.id}:${n}`);
     }
   } finally {
     state.resuming = false;
@@ -2023,6 +2108,7 @@ function videoButton(s) {
 function noVideoNote(keys) {
   const bySid = new Map();
   for (const k of keys) {
+    if (isBestKey(k)) continue;           // つないだ周の動画の無い区間は、凡例の下に出す
     const i = k.lastIndexOf(':'), sid = k.slice(0, i);
     if (!bySid.has(sid)) bySid.set(sid, []);
     bySid.get(sid).push(k.slice(i + 1));

@@ -96,6 +96,32 @@ console.log(JSON.stringify(out));
 '''
 
 
+# 理論ベストのつないだ周（SP-10-68）：区間の境目（周の 10 秒）で、同じファイルの 410 秒の所から 20 秒の所へ飛ぶ
+STITCH = HARNESS.replace("""V.show({ laps: [lap] });""", """
+lap.video = [
+  { url: '/media/s1/0', from: 0, to: 10, sync: [[400, 0], [410, 10]], src: { label: '5周' } },
+  { url: '/media/s1/0', from: 10, to: 20, sync: [[20, 10], [30, 20]], src: { label: '7周' } },
+];
+V.show({ laps: [lap] });""") + r'''
+const a = videos[0], b = videos[1];
+const ready = (v) => { v.readyState = 4; v.fire('loadedmetadata'); v.fire('seeked'); };
+V.cursor(1, 'pin'); ready(a);
+const out = { spareSrc: b.src, spareHidden: b.style.visibility };
+ready(b);
+out.spareAt = b.currentTime;
+V.toggle(); ready(a);
+const aSets = a.srcSets, bSets = b.srcSets;
+a.currentTime = 409.97; frame(1100);
+out.afterEdge = { playing: V.playing(), aPaused: a.paused, aVis: a.style.visibility, aAt: a.currentTime,
+                  bPaused: b.paused, bVis: b.style.visibility, bAt: b.currentTime,
+                  aReloaded: a.srcSets !== aSets, bReloaded: b.srcSets !== bSets };
+b.currentTime = 25; frame(1200);
+out.pos = box.kids[0].kids[0].kids[2].textContent;
+out.stillPlaying = V.playing();
+console.log(JSON.stringify(out));
+'''
+
+
 def run_swap(dur):
     js = SWAP.replace('DUR', 'null' if dur is None else repr(dur))
     r = subprocess.run([NODE, '-e', js, str(JS)], capture_output=True, text=True, encoding='utf-8', timeout=20)
@@ -151,6 +177,26 @@ class VideoTest(unittest.TestCase):
         self.assertAlmostEqual(a['aAt'], 590.0)                    # 鳴り終えたら、周の頭で待たせる
         self.assertTrue(o['stillPlaying'])
         self.assertEqual(o['states'], [True])
+
+    def test_jumps_within_same_file_at_stitch_point(self):
+        r = subprocess.run([NODE, '-e', STITCH, str(JS)], capture_output=True, text=True, encoding='utf-8', timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout)
+        self.assertEqual(o['spareSrc'], '/media/s1/0')             # 同じファイルでも、次の区間の所で待たせておく
+        self.assertAlmostEqual(o['spareAt'], 20.0)
+        self.assertEqual(o['spareHidden'], 'hidden')
+        e = o['afterEdge']
+        self.assertTrue(e['playing'])
+        self.assertEqual(e['bVis'], 'visible')                     # 待たせていた方へ入れ替える
+        self.assertFalse(e['bPaused'])
+        self.assertAlmostEqual(e['bAt'], 20.0)
+        self.assertEqual(e['aVis'], 'hidden')
+        self.assertTrue(e['aPaused'])
+        self.assertAlmostEqual(e['aAt'], 400.0)                    # 前の方は、次に待たせる所（周の頭）へ
+        self.assertFalse(e['aReloaded'])
+        self.assertFalse(e['bReloaded'])
+        self.assertIn('7周', o['pos'])                              # 見出しに、どの周の所か
+        self.assertTrue(o['stillPlaying'])
 
 
 if __name__ == '__main__':

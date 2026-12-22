@@ -6,10 +6,13 @@
 // 見出しの ⛶ で1本だけを画面いっぱいに、⤓ で保存（SP-10-62。どちらも呼ぶ側の opts.onSolo・onSave がする）。
 // 1本の枠には <video> を2つ持つ。見えない方（spare）に隣の動画ファイル（10分ごとの章の次、無ければ周の頭のファイル）を
 // 開いてその所で待たせておき、切れ目に来たら見える方と入れ替える。src を差し替えると読み込み直す間に絵が消えていた（SP-10-67）。
+// 理論ベストのつないだ周（SP-10-68）は、区間の境目で別の周の所へ飛ぶ。同じ動画ファイルの別の秒へ飛ぶことも多いので、
+// 待たせる方には「次の切れ目の先」を、ファイルが同じでも秒が離れていれば開いておく（見える方を動かすと、動かし終えるまで絵が止まる）。
 'use strict';
 
 const VideoPane = (() => {
   const DRIFT_S = 0.3, FPS = 15, TAIL_S = 0.3;      // TAIL_S：入れ替えるとき、前の方の残りがこれより短ければ鳴らし切る
+  const JUMP_S = 0.15;        // 次の切れ目の先が、同じファイルでもこれより離れた秒なら、待たせる方に開いておく（つないだ周の境目）
   let opts = null, laps = [], slots = [], playing = false, raf = 0, lastTick = 0, lastX = null;
   let until = null;           // ここ（横軸の値）まで来たら止める（区間を再生するとき。SP-10-16）
   let rangeFrom = null;       // 区間を再生しているときの区間の頭（繰り返すときに戻る所）
@@ -54,6 +57,11 @@ const VideoPane = (() => {
     return (lap.video || []).find((v) => t >= v.from - 1e-3 && t <= v.to + 1e-3) || null;
   }
   function videoSec(seg, t) { return interp(seg._t, seg._v, t); }
+  // 見出しの位置：「周の頭から 12.34秒」。つないだ周なら、その所をどの周から取ったかも
+  function posText(lap, t) {
+    const seg = segAt(lap, t), src = seg && seg.src;
+    return `周の頭から ${t.toFixed(2)}秒${src && src.label ? `（${src.label}）` : ''}`;
+  }
   function lapSec(seg, v) { return interp(seg._v, seg._t, v); }
 
   // ---------------------------------------------------------------- 1本ぶん
@@ -150,7 +158,11 @@ const VideoPane = (() => {
   // 動画の秒へ動かす。読み込み中・動かしている途中なら、最後の頼みだけを覚えておき、終わったら動かす。
   // 別のファイルへ移るときは、待たせている方がそのファイルを読み終えていれば入れ替える（読み込み直さない）
   function setTime(slot, seg, sec) {
-    if (slot.url !== seg.url && slot.spareUrl === seg.url && !slot.spareBusy && !slot.draining && slot.spare.readyState >= 2) swap(slot);
+    const spareOk = slot.spareUrl === seg.url && !slot.spareBusy && !slot.draining && slot.spare.readyState >= 2;
+    let swapped = false;
+    if (spareOk && slot.url !== seg.url) { swap(slot); swapped = true; }
+    // 同じファイルの離れた秒へ飛ぶ（つないだ周の境目）：待たせている方がそこで待っていれば入れ替える
+    else if (spareOk && !slot.busy && Math.abs(slot.video.currentTime - sec) > JUMP_S && Math.abs(slot.spare.currentTime - sec) < JUMP_S) { swap(slot); swapped = true; }
     if (slot.url !== seg.url) {
       slot.url = seg.url; slot.seg = seg; slot.busy = true; slot.want = sec;
       slot.video.src = seg.url;
@@ -160,7 +172,8 @@ const VideoPane = (() => {
     slot.seg = seg;
     prefetch(slot);
     if (slot.busy) { slot.want = sec; return; }
-    if (Math.abs(slot.video.currentTime - sec) < 0.02) return;
+    // 入れ替えた直後は、待たせていた所とのわずかな差では動かし直さない（動かすと、その間だけ絵が止まる）
+    if (Math.abs(slot.video.currentTime - sec) < (swapped ? 0.06 : 0.02)) return;
     slot.busy = true; slot.want = null;
     slot.video.currentTime = sec;
   }
@@ -192,12 +205,19 @@ const VideoPane = (() => {
     quiet(el);
     prefetch(slot);
   }
-  // 待たせる方に、いま見ている動画の隣（周の中の次のファイル、無ければ周の頭のファイル）を開いてその所へ動かしておく
+  // seg から nb へ移るとき、見える方を動かすだけでは済まない（別のファイルか、同じファイルの離れた秒）か
+  function jumpsTo(seg, nb) {
+    if (nb.url !== seg.url) return true;
+    const a = videoSec(seg, seg.to), b = videoSec(nb, nb.from);
+    return a === null || b === null || Math.abs(a - b) > JUMP_S;
+  }
+  // 待たせる方に、いま見ている動画の次の切れ目の先（周の中の次のファイル・つないだ周の次の区間、無ければ周の頭）を開いてその所へ動かしておく
   function prefetch(slot) {
     const lap = lapOf(slot), seg = slot.seg;
     if (!lap || !seg || slot.draining) return;       // 前の方を鳴らし終えたら呼び直す
     const list = lap.video || [];
-    const nb = list.find((v) => v.from > seg.from && v.url !== seg.url) || (list[0] && list[0].url !== seg.url ? list[0] : null);
+    const next = list.find((v) => v.from > seg.from + 1e-6);
+    const nb = next ? (jumpsTo(seg, next) ? next : null) : (list[0] && list[0].from < seg.from && jumpsTo(seg, list[0]) ? list[0] : null);
     if (!nb) return;
     const sec = videoSec(nb, nb.from);
     if (sec === null) return;
@@ -232,7 +252,7 @@ const VideoPane = (() => {
     if (!lap) return null;
     // カーソルがまだ無ければ、その周の動画の頭を出しておく
     const t = x === null ? ((lap.video || [])[0] || { from: null }).from : lapTimeAt(lap, x);
-    slot.pos.textContent = t === null ? '' : `周の頭から ${t.toFixed(2)}秒`;
+    slot.pos.textContent = t === null ? '' : posText(lap, t);
     if (slot === slots[0]) bar(t);
     if (t === null) { showMiss(slot, opts.x() === 'dist' ? 'この地点はこの周の測位から外れています' : 'この周の外です'); return null; }
     const seg = segAt(lap, t);
@@ -277,7 +297,7 @@ const VideoPane = (() => {
       if (opts.loop() && rangeFrom !== null && jump(rangeFrom)) { raf = requestAnimationFrame(tick); return; }
       lastX = until; opts.onTime(until); stop(); return;
     }
-    a.pos.textContent = `周の頭から ${t.toFixed(2)}秒`;
+    a.pos.textContent = posText(lapA, t);
     if (!dragging) bar(t);
     if (x !== null && now - lastTick >= 1000 / FPS) {
       lastTick = now; lastX = x;
@@ -300,7 +320,7 @@ const VideoPane = (() => {
       return;
     }
     showMiss(slot, null);
-    slot.pos.textContent = `周の頭から ${t.toFixed(2)}秒`;
+    slot.pos.textContent = posText(lap, t);
     if (slot.url !== seg.url || slot.busy) { setTime(slot, seg, sec); return; }
     const diff = sec - slot.video.currentTime;
     if (Math.abs(diff) > DRIFT_S) { setTime(slot, seg, sec); slot.video.playbackRate = rate; }
@@ -509,7 +529,7 @@ const VideoPane = (() => {
       refresh();
       list.slice(0, slots.length).forEach((m, i) => {
         const slot = slots[i], lap = lapOf(slot), seg = lap ? segAt(lap, m.t) : null;
-        slot.pos.textContent = `周の頭から ${m.t.toFixed(2)}秒`;
+        slot.pos.textContent = lap ? posText(lap, m.t) : '';
         if (i === 0) bar(m.t);
         if (!seg) { showMiss(slot, 'この瞬間の動画がありません'); return; }
         showMiss(slot, null);

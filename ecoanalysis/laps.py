@@ -84,7 +84,8 @@ def _sector_times(start, end, sector_crossings):
 
 
 def cut(gnss, line, sectors=(), logger_laps=(), splits=()):
-    """測位から周を切る。[{lap, start, end, time_s, sectors, gap, logger}]（splits を渡せば splits・split_t も）
+    """測位から周を切る。[{lap, start, end, time_s, sectors, sector_t, gap, logger}]（splits を渡せば splits・split_t も。
+    sector_t はセクターの線を越えた時刻で、セクターの線が無ければ入れない）
     splits は区間（コーナー）の線（sections.py）。splits は区間のタイム（線の数＋1）、split_t は線を越えた時刻
     lap はロガーの周と同じ周ならその番号、それ以外は前後から続き番号。logger はロガーの周 {lap, time_s, diff_ms} か None。
     gap は周の中に1秒より長い測位の抜けがあるか"""
@@ -104,6 +105,8 @@ def cut(gnss, line, sectors=(), logger_laps=(), splits=()):
         gap = bool(len(inside) < 2 or np.max(np.diff(np.concatenate(([a], inside, [b])))) > MAX_FIX_GAP_S)
         laps.append({'start': round(float(a), 3), 'end': round(float(b), 3), 'time_s': round(float(dur), 3),
                      'sectors': _sector_times(a, b, sec_c), 'gap': gap, 'logger': None})
+        if sec_c:                    # セクターの線を越えた時刻（理論ベストの周をつなぐときに切る所。SP-10-68）
+            laps[-1]['sector_t'] = [None if w is None else round(w, 3) for w in _marks(a, b, sec_c)]
         if split_c:
             laps[-1]['splits'] = _sector_times(a, b, split_c)
             laps[-1]['split_t'] = [None if w is None else round(w, 3) for w in _marks(a, b, split_c)]

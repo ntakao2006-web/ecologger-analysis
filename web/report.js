@@ -18,6 +18,7 @@ const Report = (() => {
   // 周の短い名前：「31周」。別の走行の周が混ざるときは日付を前に（走行の名前は見出しに1回だけ出す）
   function name(key) {
     const [id, n] = String(key).split(':');
+    if (n === BEST) return '理論ベスト';
     const ids = new Set(state.overlay.laps.map((l) => String(l.key).split(':')[0]));
     const s = state.sessions.find((x) => x.id === id);
     return ids.size > 1 && s ? `${jstDate(s.t0_utc).slice(5, 10).replace('-', '/')} ${n}周` : `${n}周`;
@@ -119,7 +120,7 @@ const Report = (() => {
     const rows = laps.slice(0, SEC_LAPS), st = s.stats && s.stats.splits;
     const n = rows[0].x.sec.length, names = s.split_names || [];
     const head = el('tr', {}, el('th', {}, '区間'), el('th', {}, 'ベスト'),
-      ...rows.map((r, k) => el('th', {}, el('span', { class: 'lapdot', style: `background:${color(r.key)}` }), `${r.lap}周${k ? '' : '（基準）'}`)),
+      ...rows.map((r, k) => el('th', {}, el('span', { class: 'lapdot', style: `background:${color(r.key)}` }), `${r.best ? '理論ベスト' : r.lap + '周'}${k ? '' : '（基準）'}`)),
       el('th', {}, 'ボトム km/h'));
     const body = el('tbody');
     for (let i = 0; i < n; i++) {
