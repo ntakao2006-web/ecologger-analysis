@@ -262,7 +262,8 @@ class McpTest(unittest.TestCase):
         self.assertEqual(got[0]['result']['protocolVersion'], '2025-06-18')
         self.assertIn('get_view', got[0]['result']['instructions'])
         self.assertEqual({t['name'] for t in got[1]['result']['tools']},
-                         {'get_view', 'get_laps', 'get_trace', 'get_sections', 'get_lap_stats', 'show_on_screen'})
+                         {'get_view', 'get_laps', 'get_trace', 'get_sections', 'get_lap_stats', 'show_on_screen',
+                          'list_runs', 'open_run', 'get_frames'})
         laps = json.loads(got[2]['result']['content'][0]['text'])
         self.assertEqual(laps['runs'][0]['id'], self.sid)
         head, csv = got[3]['result']['content'][0]['text'].split('\n', 1)

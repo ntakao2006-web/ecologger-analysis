@@ -9,11 +9,17 @@ Claude Code・Claude デスクトップからは MCP（ecoanalysis/mcp_server.py
 - 時刻はどれも「周の頭からの秒」、距離は「基準の周の頭からの m」（画面の距離の横軸と同じ）。
   gap_s（基準の周との差）は＋が遅い
 """
+import base64
 import math
 import re
+import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
+
+from . import clip, session
 
 KEY = re.compile(r'^s\d{1,6}:(\d{1,5}|best)$')     # 'best' は理論ベストの区間をつないだ周（SP-10-68）
 MAX_LAPS = 8               # 重ねられる周の数（画面の MAX_PICK と同じ）
@@ -269,7 +275,8 @@ def view(store):
     out = {'runs': runs, 'screen': None}
     v = store.view
     if v is None:
-        out['note'] = '画面からまだ知らせが来ていません（アプリで周を選ぶと来ます）'
+        out['note'] = ('窓なしで裏で動いています。ユーザーが見ている画面はありません（走行・周は道具に渡して指す）' if store.mode == 'headless'
+                       else '画面からまだ知らせが来ていません（アプリで周を選ぶと来ます）')
         return out
     scr = out['screen'] = {'since_s': round(time.time() - v['since'], 1), 'lap_mode': v['mode'], 'axis': v['axis'],
                            'align': v['align'], 'channels': v['channels'], 'map_paint': v['paint'], 'laps': []}
@@ -555,6 +562,8 @@ def check_show(store, body):
 
 def show(store, body, wait=SHOW_WAIT_S):
     """画面に示してもらい、動かし終えたら動いたあとの画面（view と同じ形）を返す。画面が受け取らなければ AiError"""
+    if store.mode == 'headless':
+        raise AiError('窓が開いていないので、画面では示せません。ユーザーに解析アプリ（EcoLogger Analysis）を開いてもらってください')
     cmd = check_show(store, body)
     with store.ai_cond:
         store.ai_seq += 1
@@ -597,3 +606,129 @@ def done(store, body):
         for k in [k for k in store.ai_done if k < cid - 20]:   # 待つ人のいない古い知らせは捨てる
             store.ai_done.pop(k, None)
         store.ai_cond.notify_all()
+
+
+# ---------------------------------------------------------------- 走行を選んで開く・動画のコマ（SP-10-69）
+
+MAX_FRAMES = 12
+
+
+def _same(a, b):
+    return bool(a and b) and str(Path(a).resolve()) == str(Path(b).resolve())
+
+
+def _known_runs(store):
+    """開ける走行：EcoLogger で回収した走行と、最近開いた走行（一覧に無いものだけ）"""
+    runs = list(store.logger_runs()['runs'])
+    for p in store.recent():
+        if not any(_same(p, r.get(k)) for r in runs for k in ('ecorun', 'ecorun_video')):
+            runs.append({'id': Path(p).name, 'ecorun': p})
+    return runs
+
+
+def _open_ids(store, r):
+    """走行 r が開いていれば {'ecorun_video': 走行の番号, 'ecorun': 番号}"""
+    with store.lock:
+        items = [(sid, it['key']) for sid, it in store.items.items()]
+    return {k: sid for k in ('ecorun_video', 'ecorun') for sid, key in items if _same(key, r.get(k))}
+
+
+def list_runs(store, day=None, course=None, limit=None):
+    """開ける走行の一覧（新しい順）。day："2026-12-19" か "2026-12"。course：コースの名前の一部か id"""
+    if any(v is not None and not isinstance(v, str) for v in (day, course)):
+        raise AiError('day・course は文')
+    n = 30 if limit is None else limit
+    if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 200:
+        raise AiError('limit は 1〜200')
+    got = [r for r in _known_runs(store) if (not day or str(r.get('day') or '').startswith(day))
+           and (not course or course in str(r.get('course_name') or '') or course == r.get('course'))]
+    out = []
+    for r in got[:n]:
+        ids, st = _open_ids(store, r), r.get('start')
+        out.append({'run': r['id'], 'day': r.get('day'), 'start': time.strftime('%H:%M', time.localtime(st)) if _num(st) else None,
+                    'minutes': r.get('minutes'), 'laps': r.get('laps'), 'course': r.get('course_name'),
+                    'can_open': bool(r.get('ecorun') or r.get('ecorun_video')), 'with_video': bool(r.get('ecorun_video')),
+                    'open_as': ids.get('ecorun_video') or ids.get('ecorun')})
+    return {'runs': out, 'total': len(got)}
+
+
+def open_run(store, run, video=True):
+    """list_runs の run を開く。動画つきの書き出しがあればそちら。もう開いていればそのまま"""
+    r = next((x for x in _known_runs(store) if x['id'] == run), None)
+    if r is None:
+        raise AiError(f'知らない走行：{run}（list_runs の run を渡してください）')
+    kind = 'ecorun_video' if r.get('ecorun_video') and (video or not r.get('ecorun')) else 'ecorun'
+    if not r.get(kind):
+        raise AiError('この走行はまだ解析用に書き出されていません。EcoLogger で書き出してもらってください（解析アプリの「ロガーの走行」から選ぶと書き出されます）')
+    before = _open_ids(store, r)
+    if 'ecorun_video' in before:                    # 動画つきで開いているなら、それで足りる
+        kind = 'ecorun_video'
+    try:
+        sid = store.open(r[kind])['id']
+    except session.SessionError as e:
+        raise AiError(f'{run} を開けません：' + '、'.join(str(p) for p in e.problems)) from e
+    except OSError as e:
+        raise AiError(f'{run} を開けません（{e}）') from e
+    out = {'already_open': before.get(kind) == sid}
+    if kind == 'ecorun_video' and 'ecorun' in before:   # 同じ走行が2つ並ぶと、理論ベストなどが二重になる
+        if store.mode == 'headless':
+            store.close(before['ecorun'])
+        else:
+            out['note'] = f"同じ走行が動画なしでも開いています（{before['ecorun']}）"
+    out['opened'] = next(_run_brief(x) for x in store.list() if x['id'] == sid)
+    return out
+
+
+def frames(store, body):
+    """周の動画のコマを1枚の画像に並べて返す。所は、周の頭からの秒か、基準の周（ref。省けばその周）の頭からの m"""
+    key, ref, count = body.get('lap'), body.get('ref'), body.get('count')
+    keys = _keys([key] if ref is None else [key, ref], None)
+    at, a, b = _pos(body, 'at_m', 'at_s'), _pos(body, 'from_m', 'from_s'), _pos(body, 'to_m', 'to_s')
+    if (at is None) == (a is None and b is None) or (a is None) != (b is None):
+        raise AiError('所は、at_s か at_m（1コマ）、または from と to の両方（範囲）で渡してください')
+    if at is not None:
+        unit, xs = next(iter(at)), [next(iter(at.values()))]
+    else:
+        n = 6 if count is None else count
+        if not isinstance(n, int) or isinstance(n, bool) or not 2 <= n <= MAX_FRAMES:
+            raise AiError(f'count は 2〜{MAX_FRAMES}')
+        unit = next(iter(a))
+        if set(a) != set(b) or not b[unit] > a[unit]:
+            raise AiError('範囲の頭と終わりは同じ単位で、終わりを頭より先に')
+        xs = [float(x) for x in np.linspace(a[unit], b[unit], n)]
+    for k in keys:
+        _lap(store, k, 'app')
+    lv = _Laps(store, keys, 'app', [], ref or key)
+    row, vids = lv.rows[0], lv.o['laps'][0]['video']
+    if unit == 'm' and not lv.distance:
+        raise AiError('この周は測位が無いので、距離では指せません（at_s・from_s と to_s で）')
+    if not vids:
+        raise AiError('この周の動画がありません（走行を動画なしで開いているか、撮っていません。list_runs の with_video が true なら open_run で動画つきで開けます）')
+    ff = clip.ffmpeg()
+    if not ff:
+        raise AiError('ffmpeg が見つかりません（winget install --id Gyan.FFmpeg -e で入れられます）')
+    want, missing = [], []
+    for x in xs:
+        t = x if unit == 's' else float(lv.time_at(row, x))
+        v = next((v for v in vids if v['from'] <= t <= v['to']), None) if math.isfinite(t) else None
+        if v is None:
+            missing.append(_r(x, 2))
+            continue
+        _, _, sid, i = v['url'].split('/')
+        sec = float(np.interp(t, [q[1] for q in v['sync']], [q[0] for q in v['sync']]))
+        want.append((x, t, store.media(sid, int(i)), sec))
+    cols = 1 if len(want) == 1 else 2 if len(want) <= 4 else 3
+    width = {1: 1280, 2: 960, 3: 640}[cols]
+    try:
+        with ThreadPoolExecutor(3) as ex:
+            pics = list(ex.map(lambda w: clip.frame(w[2], w[3], width, ff) if w[2] else None, want))
+        shown = [(w, p) for w, p in zip(want, pics) if p is not None]
+        missing += [_r(w[0], 2) for w, p in zip(want, pics) if p is None]
+        if not shown:
+            raise AiError('そこには動画がありません（周の外か、撮れていない所）')
+        jpg = clip.sheet([p for _, p in shown], cols, ff)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        raise AiError(f'動画のコマを取り出せませんでした（{e}）') from e
+    return {'lap': key, 'label': row['label'], 'columns': cols, 'unit_of_missing': unit, 'missing': missing,
+            'frames': [{'lap_time_s': _r(w[1]), 'dist_m': _r(float(lv.dist_at(row, w[1])), 1)} for w, _ in shown],
+            'jpeg_base64': base64.b64encode(jpg).decode('ascii')}

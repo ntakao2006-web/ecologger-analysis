@@ -68,7 +68,8 @@ class Store:
         self.video_dir = None       # 動画を最後に保存したフォルダー（次の保存の窓をここから開く）
         self.rev = 0                # 開いている走行・周が変わるたびに増やす（画面はこれを見て読み直す）
         self.notice = None          # 画面に出す知らせ {id, text, problems}（ほかから渡された走行を開けなかったときなど）
-        self.mode, self.mode_note = 'window', None   # 'browser'：いつものブラウザで開いている
+        self.mode, self.mode_note = 'window', None   # 'browser'：いつものブラウザで開いている。'headless'：窓なしで裏で動いている（SP-10-69）
+        self.ready = True           # 窓なしで起きたとき、前回の走行を開き終えるまで False
         self.last_seen = None       # 画面から最後に知らせがあった時刻
         self.view = None            # いま画面で見ているもの（AI に見せる。ai.check_view の形。SP-10-65）
         self.ai_cond = threading.Condition()   # AI が画面で示す頼み（SP-10-66）：置いた頼み・番号・画面が動かし終えた知らせ
@@ -300,6 +301,10 @@ class Store:
                 self.notify(f'{Path(p).name} を開けません', e.problems)
             except OSError as e:
                 self.notify(f'{Path(p).name} を開けません（{e}）')
+
+    def who(self):
+        """動いているアプリの見分け（MCP から。画面の知らせ last_seen には数えない。SP-10-69）"""
+        return {'ok': True, 'app': 'ecologger-analysis', 'version': __version__, 'mode': self.mode, 'ready': self.ready, 'pid': os.getpid()}
 
     def health(self):
         self.last_seen = time.time()
@@ -676,6 +681,8 @@ class Store:
         return [p for p in paths if isinstance(p, str) and (Path(p) / 'session.json').is_file()][:RECENT_KEEP]
 
     def remember(self, key):
+        if self.mode == 'headless':      # 裏で AI が開いただけの走行は、利用者の「最近」に入れない
+            return
         paths = [key] + [p for p in self.recent() if p != key]
         try:
             self.home.mkdir(parents=True, exist_ok=True)
@@ -877,6 +884,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == '/api/health':
                 return self._json(self.store.health())
+            if path == '/api/who':
+                return self._json(self.store.who())
             if path == '/api/sessions':
                 return self._json({'ok': True, 'sessions': self.store.list()})
             if path == '/api/recent':
@@ -1193,6 +1202,12 @@ class Handler(BaseHTTPRequestHandler):
                                                               body.get('to'), body.get('axis'), body.get('step'))})
                 if path == '/api/ai/sections':
                     return self._json({'ok': True, **ai.sections(self.store, body.get('laps'))})
+                if path == '/api/ai/runs':        # 開ける走行の一覧・開く・動画のコマ（SP-10-69）
+                    return self._json({'ok': True, **ai.list_runs(self.store, body.get('day'), body.get('course'), body.get('limit'))})
+                if path == '/api/ai/open':
+                    return self._json({'ok': True, **ai.open_run(self.store, body.get('run'), body.get('video') is not False)})
+                if path == '/api/ai/frames':
+                    return self._json({'ok': True, **ai.frames(self.store, body)})
                 if path == '/api/ai/show':        # 画面で示す（MCP から。画面が動かし終えるまで待つ。SP-10-66）
                     return self._json({'ok': True, **ai.show(self.store, body)})
                 if path == '/api/ai/take':        # 画面が頼みを取りに来る
@@ -1223,11 +1238,25 @@ def _ends(body):
 # いつも使う番号。画面の覚え（窓の配置・選んだチャンネル・地図の色など、localStorage）は番号ごとに別に持たれるので、
 # 起動のたびに空いている番号を使うと、前回の覚えが読めなくなっていた（2026-12-06 に見つけた。保存の場所には9つの番号が残っていた）
 PORT = 58730
+# 窓なしで裏で動くとき（--headless、SP-10-69）の番号。窓のアプリと取り合わないよう分け、いつも同じにして2つ目が立たないようにする
+BACK_PORT = 58731
 
 
 class _Server(ThreadingHTTPServer):
     # Windows の SO_REUSEADDR は、ほかが待っている番号にも重ねて立ててしまうので使わない。ほかが使っていれば立てられないようにする
     allow_reuse_address = False
+    busy, last_call = 0, 0.0        # 答えている途中の頼みの数と、最後の頼みの時刻（窓なしのとき、いつ終わってよいかを見る）
+    _count = threading.Lock()
+
+    def process_request_thread(self, request, client_address):
+        with self._count:
+            self.busy += 1
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._count:
+                self.busy -= 1
+                self.last_call = time.time()
 
     def server_bind(self):
         import socket

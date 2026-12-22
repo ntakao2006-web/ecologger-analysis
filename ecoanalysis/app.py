@@ -2,10 +2,13 @@
 
     python -m ecoanalysis [走行 ...]          専用の窓で開く（走行＝.ecorun のフォルダー。続けて開いておく）
     python -m ecoanalysis --browser           いつものブラウザで開く（開発用）
+    python -m ecoanalysis --headless          窓を出さずに裏で動く（AI が使うとき。mcp_server.py が起こす。SP-10-69）
     EcoLogger-Analysis.exe [走行 ...]         配る形（tools/build_exe.py で作る）
 
 - もう開いているアプリがあれば、走行はそちらへ渡して開き、窓を前に出して終わる（2つ目の窓を作らない）。
   開いているアプリの番号は ~/.ecologger-analysis/running.json に置く。
+- 窓なし（--headless）は別の番号（server.BACK_PORT）で待ち、running.json は書かない。窓のアプリの起動はこれに気づかず、
+  いつもどおり開く。窓が開いたら、またはしばらく頼みが無ければ、裏のほうが自分で終わる。
 - 専用の窓には Windows の Microsoft Edge WebView2 ランタイムを使う。無い機器では pywebview が古い IE の表示へ
   黙って切り替わり、この画面が動かないので、先に確かめて、無ければいつものブラウザで開く。
   ブラウザで開いたときは、画面が数秒ごとに裏へ知らせ、知らせが途絶えたら（タブを閉じたら）終わる。
@@ -30,6 +33,7 @@ ICON = server.WEB / 'icon.ico'          # 窓の左上とタスクバーの絵�
 APP_ID = 'EcoLogger.Analysis'           # タスクバーで pythonw.exe とまとめられないための名前（EcoLogger のデスクトップのアイコンにも同じものが付く）
 IDLE_S = 45            # ブラウザで開いたとき、画面からの知らせがこれだけ途絶えたら終わる
 FIRST_S = 180          # ブラウザが一度も知らせてこないまま、これだけ経ったら終わる
+BACK_IDLE_S = 20 * 60  # 窓なしのとき、頼みがこれだけ途絶えたら終わる
 WEBVIEW2_MIN = (86, 0, 622, 0)
 WEBVIEW2_KEYS = ('{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',   # ランタイム
                  '{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}',   # Beta
@@ -177,6 +181,53 @@ def run_in_browser(srv, url, why):
         pass
 
 
+def ask_who(port, timeout=5):
+    """その番号で待っている解析アプリの見分け（Store.who）。居なければ None"""
+    req = urllib.request.Request(f'http://127.0.0.1:{port}/api/who', headers={server.API_HEADER: '1'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read())
+    except (OSError, ValueError):
+        return None
+    return j if isinstance(j, dict) and j.get('app') == 'ecologger-analysis' else None
+
+
+def window_open():
+    """窓（かブラウザ）のアプリが開いているか"""
+    try:
+        port = int(json.loads(RUNNING.read_text(encoding='utf-8'))['port'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return ask_who(port) is not None
+
+
+def run_headless(paths, port=None, idle=None, tick=2.0):
+    """窓を出さずに動く（SP-10-69）。走行を渡さなければ前回の続き（無ければ最近の1つ）を開く。
+    窓のアプリが開いたら、または頼みが idle 秒途絶えたら終わる。答えている途中では終わらない"""
+    port, idle = server.BACK_PORT if port is None else port, BACK_IDLE_S if idle is None else idle
+    if window_open():
+        return 0
+    store = server.Store()
+    store.mode, store.ready = 'headless', False
+    try:
+        srv, _ = server.start(port, store)
+    except OSError:                       # もう裏で動いている（同時に2つ起こされた）なら、それでよい
+        return 0 if ask_who(port) else 1
+    try:
+        store.open_many(paths or store.last()['paths'] or store.recent()[:1])
+        store.ready = True
+        srv.last_call = time.time()
+        while True:
+            time.sleep(tick)
+            if not srv.busy and (time.time() - srv.last_call > idle or window_open()):
+                return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def set_app_id(app_id=APP_ID):
     """このプロセスをタスクバーで「EcoLogger Analysis」として扱わせる（2026-12-07）。
     付けないと（ソースから pythonw で動かしたとき）pythonw.exe の1つとまとめられ、Python の絵が出る。窓を作る前に呼ぶ"""
@@ -193,6 +244,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog='ecoanalysis', description=TITLE)
     ap.add_argument('paths', nargs='*', help='開く走行（.ecorun のフォルダー）')
     ap.add_argument('--browser', action='store_true', help='専用の窓でなく、いつものブラウザで開く')
+    ap.add_argument('--headless', action='store_true', help='窓を出さずに裏で動く（AI が使うとき）')
     ap.add_argument('--port', type=int, default=None, help=f'待つ番号（既定：{server.PORT}。使われていれば空いている番号）')
     ap.add_argument('--pick-folder', metavar='FILE', help=argparse.SUPPRESS)
     ap.add_argument('--pick-start', metavar='DIR', help=argparse.SUPPRESS)
@@ -202,6 +254,8 @@ def main(argv=None):
         return pick_folder(a.pick_folder, a.pick_start, a.pick_save)
 
     paths = [str(Path(p).expanduser().resolve()) for p in a.paths]
+    if a.headless:
+        return run_headless(paths, a.port)
     if hand_over(paths):          # 走行が無くても、開いている窓を前に出すだけにする（EcoLoggerの「線を直す」から。SP-14-4）
         return 0
 

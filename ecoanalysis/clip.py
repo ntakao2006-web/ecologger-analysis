@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
 BAD = '<>:"/\\|?*'
 
 
@@ -69,6 +71,33 @@ def cut(parts, out, ff=None, timeout=600):
             except OSError:
                 pass
     return [str(out)]
+
+
+def frame(path, t, width, ff, timeout=30):
+    """動画の t 秒のコマを、横 width に縮めた (縦, 横, 3) の配列で返す（SP-10-69）。コマが無ければ None"""
+    r = subprocess.run([ff, '-hide_banner', '-v', 'error', '-threads', '2', '-ss', f'{max(0.0, float(t)):.3f}', '-i', str(path),
+                        '-frames:v', '1', '-an', '-vf', f'scale={width}:-2', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    h = len(r.stdout) // (width * 3)
+    if r.returncode != 0 or h == 0:
+        return None
+    return np.frombuffer(r.stdout[:h * width * 3], np.uint8).reshape(h, width, 3)
+
+
+def sheet(frames, cols, ff, timeout=30):
+    """コマ（横の幅は同じ）を、左から右・上から下に cols 列で並べた1枚の JPEG（bytes）"""
+    h, w = max(f.shape[0] for f in frames), frames[0].shape[1]
+    rows = -(-len(frames) // cols)
+    img = np.zeros((h * rows, w * cols, 3), np.uint8)
+    for i, f in enumerate(frames):
+        y, x = i // cols * h, i % cols * w
+        img[y:y + f.shape[0], x:x + w] = f
+    r = subprocess.run([ff, '-hide_banner', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w * cols}x{h * rows}', '-i', '-',
+                        '-frames:v', '1', '-q:v', '4', '-f', 'mjpeg', '-'],
+                       input=img.tobytes(), capture_output=True, timeout=timeout, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError('動画のコマを画像にできませんでした')
+    return r.stdout
 
 
 def copy_whole(files, out):
