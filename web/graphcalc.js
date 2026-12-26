@@ -1,4 +1,4 @@
-// グラフの数字の形（SP-10-70）と、区間の送り先（SP-10-71）。画面に触らない関数だけで、node で試験する（tests/test_graphcalc.py）。
+// グラフの数字の形（SP-10-70）・区間の送り先（SP-10-71）・2点のあいだの数（SP-10-72）。画面に触らない関数だけで、node で試験する（tests/test_graphcalc.py）。
 // 決まりは docs/ui.md：マイナスは「−」、小数の桁はチャンネルごとに決めて拡大しても変えない、横軸は m の整数か 0.1 秒まで
 'use strict';
 
@@ -39,7 +39,7 @@ const GraphCalc = (() => {
 
   // 見出しに値の列がどう入るか。width：使える幅、name：段の名前に残す幅、numW・difW：値と差の字の幅、laps：周の数（1つは基準で差なし）
   // → {diff 差を出すか, gap 列の間, show 出す周の数}。入りきらなければ、差 → 列の間 → 終わりの周、の順に省く
-  const MARK = 11;                // 色の印（8）と、字との間（3）
+  const MARK = 12;                // 色の印（8）と、字との間（4）
   const COL = (o, diff, gap) => MARK + o.numW + (diff ? 4 + o.difW : 0) + gap;
   function fitColumns(o) {
     const room = o.width - o.name;
@@ -59,7 +59,31 @@ const GraphCalc = (() => {
     return known[Math.min(known.length - 1, Math.max(0, at + dir))];
   }
 
-  return { decimals, num, signed, axisX, fitColumns, sectionStep };
+  // 周の頭からの秒 a〜b のあいだの、値の最小・最大・平均と、両端の値（SP-10-72）。AI の get_view（ecoanalysis/ai.py の view）と同じ決まり：
+  // a 以上 b 以下の点だけを使い、平均は点の平均。t：点の時刻（増える一方）、y：値（空欄は null）
+  // → {min, max, mean, iMin, iMax（点の番号）, from, to（両端の値。前後の点から補う）}。点が無ければ null
+  function between(t, y, a, b) {
+    let min = Infinity, max = -Infinity, sum = 0, n = 0, iMin = -1, iMax = -1;
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] === null || y[i] === null || t[i] < a || t[i] > b) continue;
+      n++; sum += y[i];
+      if (y[i] < min) { min = y[i]; iMin = i; }
+      if (y[i] > max) { max = y[i]; iMax = i; }
+    }
+    return n ? { min, max, mean: sum / n, iMin, iMax, from: at(t, y, a), to: at(t, y, b) } : null;
+  }
+  // t の上で y を x に補って読む（空欄は飛ばす。範囲の外は null）
+  function at(t, y, x) {
+    let k = -1;
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] === null || y[i] === null) continue;
+      if (t[i] >= x) return t[i] === x ? y[i] : k < 0 ? null : y[k] + (y[i] - y[k]) * (x - t[k]) / (t[i] - t[k]);
+      k = i;
+    }
+    return null;
+  }
+
+  return { decimals, num, signed, axisX, fitColumns, sectionStep, between, at };
 })();
 
 if (typeof module !== 'undefined') module.exports = GraphCalc;
