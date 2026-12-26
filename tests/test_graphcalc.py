@@ -1,4 +1,4 @@
-"""グラフの数字の形（web/graphcalc.js、SP-10-70）を node で確かめる（node が無ければ飛ばす）"""
+"""グラフの数字の形（SP-10-70）と区間の送り先（SP-10-71。web/graphcalc.js）を node で確かめる（node が無ければ飛ばす）"""
 import json
 import shutil
 import subprocess
@@ -40,6 +40,13 @@ class GraphCalcTest(unittest.TestCase):
     def test_columns(self):
         o = self.run_js("[1, 3, 5, 8, 8].map((n, i) => C.fitColumns({ width: i === 4 ? 700 : 446, name: 90, numW: 37, difW: 37, laps: n }))")
         self.assertEqual([(x['diff'], x['show']) for x in o], [(True, 1), (True, 3), (False, 5), (False, 6), (False, 8)])
+
+    def test_section_step(self):
+        """カーソルのある区間から前・次へ。端で止まり、頭の分からない区間は飛ばす"""
+        o = self.run_js('[[100, 1], [100, -1], [0, -1], [299, 1], [300, 1], [900, 1], [300, -1], [null, 1], [null, -1]].map(([x, d]) => C.sectionStep([0, 120, 300, 800], x, d))')
+        self.assertEqual(o, [1, 0, 0, 2, 3, 3, 1, 0, 0])
+        self.assertEqual(self.run_js('[C.sectionStep([0, null, 300], 10, 1), C.sectionStep([0, null, 300], 310, -1), C.sectionStep([null], 5, 1), C.sectionStep([], 5, 1)]'),
+                         [2, 0, None, None])
 
 
 if __name__ == '__main__':

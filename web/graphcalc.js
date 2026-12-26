@@ -1,4 +1,4 @@
-// グラフの数字の形（SP-10-70）。画面に触らない関数だけで、node で試験する（tests/test_graphcalc.py）。
+// グラフの数字の形（SP-10-70）と、区間の送り先（SP-10-71）。画面に触らない関数だけで、node で試験する（tests/test_graphcalc.py）。
 // 決まりは docs/ui.md：マイナスは「−」、小数の桁はチャンネルごとに決めて拡大しても変えない、横軸は m の整数か 0.1 秒まで
 'use strict';
 
@@ -48,7 +48,18 @@ const GraphCalc = (() => {
     return { diff: false, gap: 5, show: Math.max(1, Math.min(o.laps, Math.floor(room / COL(o, false, 5)))) };
   }
 
-  return { decimals, num, signed, axisX, fitColumns };
+  // 区間を1つ送る（SP-10-71）。heads：区間の頭の横軸の値（分からない所は null）、x：カーソル（無ければ null）、dir：1 次・−1 前
+  // → 送り先の区間の番号（端ではその端の区間のまま。区間が無ければ null）。カーソルが無ければ初めの区間
+  function sectionStep(heads, x, dir) {
+    const known = heads.map((h, i) => i).filter((i) => heads[i] !== null && heads[i] !== undefined);
+    if (!known.length) return null;
+    if (x === null || x === undefined) return known[0];
+    let at = -1;                  // カーソルのある区間（known の中の番号）
+    known.forEach((i, k) => { if (heads[i] <= x + 1e-6) at = k; });
+    return known[Math.min(known.length - 1, Math.max(0, at + dir))];
+  }
+
+  return { decimals, num, signed, axisX, fitColumns, sectionStep };
 })();
 
 if (typeof module !== 'undefined') module.exports = GraphCalc;
