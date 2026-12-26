@@ -444,6 +444,14 @@ const Chart = (() => {
       const m = Math.max((b - a) * 0.08, opts.x === 'dist' ? 10 : 0.5);
       setView(a - m, b + m);
     },
+    // k 倍に縮める・広げる（1より小さいと拡大）。カーソルが見えていればその所を、見えていなければ真ん中を動かさない（キーとボタン。SP-10-71）
+    zoomBy(k) {
+      if (!data) return;
+      const x = cursorX !== null && cursorX >= view[0] && cursorX <= view[1] ? cursorX : (view[0] + view[1]) / 2;
+      setView(x - (x - view[0]) * k, x + (view[1] - x) * k);
+    },
+    // 全体に戻す（ダブルクリックと同じ）
+    full() { if (data) { view = fullRange(); draw(); } },
     // カーソルだけを留める（動画には知らせない。区間の表から2周の動画を別の瞬間に並べるとき）
     pinOnly(x) { if (!data) return; pinned = cursorX = x; draw(); },
     clear() { data = null; panels = []; if (root) root.textContent = ''; },

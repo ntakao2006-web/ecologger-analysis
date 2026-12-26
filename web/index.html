@@ -77,6 +77,9 @@
       </div>
       <details class="chanpick"><summary>チャンネル</summary><div id="chanlist" class="chanlist"></div></details>
       <label class="refpick">基準 <select id="refsel"></select></label>
+      <span class="gnav" id="gnav">
+        <button id="gprev" type="button" title="前の区間へ（キー [ ）。区間の表の行を押すのと同じ" aria-label="前の区間">‹区</button><button id="gnext" type="button" title="次の区間へ（キー ] ）。区間の表の行を押すのと同じ" aria-label="次の区間">区›</button><button id="gzout" type="button" title="カーソルの所を中心に縮小（キー - ）" aria-label="縮小">−</button><button id="gzin" type="button" title="カーソルの所を中心に拡大（キー + ）" aria-label="拡大">＋</button><button id="gzfit" type="button" title="全体に戻す（キー 0 。グラフのダブルクリックと同じ）">全体</button>
+      </span>
       <span class="grow"></span>
       <details class="pop" id="graphopts"><summary class="pbtn" title="グラフの設定（線のずれ・区間の頭で差を0に・そろえる）" aria-label="グラフの設定">⚙</summary>
         <div class="popmenu">
@@ -266,18 +269,22 @@
     <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>カーソルを送る（距離なら 5 m、時間なら 0.2 秒）</td></tr>
     <tr><td><kbd>Shift</kbd>＋<kbd>←</kbd> <kbd>→</kbd></td><td>大きく送る（距離なら 50 m、時間なら 2 秒）</td></tr>
     <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>基準の周の頭・終わりへ</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>前の区間・次の区間へ（区間の表の行を押すのと同じ。グラフの見出しの <b>‹区</b> <b>区›</b> でも）</td></tr>
     <tr><td><kbd>Space</kbd></td><td>動画を再生・止める</td></tr>
     <tr><td><kbd>F</kbd>・動画のダブルクリック</td><td>動画を1本だけ画面いっぱいに出す・戻す（見出しの ⛶ と同じ。保存は ⤓）</td></tr>
     <tr><th colspan="2">画面</th></tr>
     <tr><td><kbd>1</kbd>〜<kbd>4</kbd></td><td>配置のタブを切り替える（左から「全部」「動画とG」「動画とコース図」「グラフとコース図」）</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>画面いっぱいの動画・大きくした枠・開いた ⚙ の窓・この一覧を閉じる</td></tr>
     <tr><td><kbd>?</kbd></td><td>この一覧</td></tr>
+    <tr><th colspan="2">グラフ</th></tr>
+    <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>カーソルの所を中心に拡大・縮小（見出しの <b>＋</b> <b>−</b> でも）</td></tr>
+    <tr><td><kbd>0</kbd></td><td>全体に戻す（見出しの <b>全体</b> でも）</td></tr>
     <tr><th colspan="2">グラフ・コース図の上</th></tr>
     <tr><td>ホイール</td><td>拡大・縮小</td></tr>
     <tr><td>ドラッグ</td><td>動かす（グラフで <kbd>Shift</kbd>＋ドラッグは範囲に寄る、コース図で <kbd>Shift</kbd>＋ドラッグは2点の距離）</td></tr>
     <tr><td>ダブルクリック</td><td>全体に戻す</td></tr>
   </table>
-  <p class="note">字を打つ欄・選ぶ欄の上や、線・コース図・区間を直しているとき、コース図の「ずらす」で走行を選んでいるときは、矢印と数字のキーはそちらの操作になります。</p>
+  <p class="note">字を打つ欄・選ぶ欄の上や、線・コース図・区間を直しているとき、コース図の「ずらす」で走行を選んでいるときは、これらのキーはそちらの操作になるか、効きません。</p>
   <div class="row end"><span class="grow"></span><button id="keysclose" type="button" class="primary">閉じる</button></div>
 </dialog>
 <dialog id="vsavedlg" class="calcdlg" aria-labelledby="vsavetitle">

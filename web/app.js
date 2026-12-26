@@ -989,6 +989,7 @@ function onSplit(i, ln) {
 
 // グラフに区間の線を縦に描く（基準の周の上の位置）
 function updateMarks() {
+  renderGraphNav();
   if (!state.overlay) { Chart.setMarks([]); return; }
   Sync.setData(state.overlay);            // 区間の線が変わったら、そろえる所も変わる
   for (const l of state.overlay.laps) l._tx = null;
@@ -1250,12 +1251,12 @@ async function renderPicked() {
     state.refSession = null;
     if (!(state.overlay && state.overlay.courseOnly)) state.overlay = null;
     $('legend').textContent = ''; renderRefList([]); $('chanlist').textContent = ''; renderSections(); renderShiftControls();
-    showCourseOnly();
+    showCourseOnly(); renderGraphNav();
     return;
   }
   if (empty) {
     Chart.clear(); CourseMap.clear(); VideoPane.clear(); GCircle.clear(); $('gEmpty').hidden = false; state.overlay = null; state.refSession = null; showVideo(0);
-    $('legend').textContent = ''; renderRefList([]); $('chanlist').textContent = ''; renderLineControls(); renderSections(); renderShiftControls(); return;
+    $('legend').textContent = ''; renderRefList([]); $('chanlist').textContent = ''; renderLineControls(); renderSections(); renderShiftControls(); renderGraphNav(); return;
   }
   const meta = channelMeta(picks);
   state.meta = meta;
@@ -2455,6 +2456,8 @@ $('lapsclear').onclick = pickClear;
 //   Home・End    カーソルを基準の周の頭・終わりへ
 //   1〜4         配置のタブを切り替える（左から）
 //   ?            キーの一覧
+//   [ ]          前の区間・次の区間へ（区間の表の行を押すのと同じ。SP-10-71）
+//   + - 0        グラフをカーソルの所を中心に拡大・縮小、全体に戻す（グラフが見えているときだけ。SP-10-71）
 //   F            上の動画を1本だけ画面いっぱいに・戻す（SP-10-62。1本だけのときは 1〜4 は効かない）
 // 字を打つ欄・選ぶ欄・仕切りの上、窓・一覧が開いているとき、線やコース図・区間を直しているとき（数字は道具・矢印は線）、
 // 地図の「ずらす」で走行を選んでいるとき（矢印で線を動かす）は効かない。動画のシークバーをつかんでいるときの ← → は動画の1秒（video.js）
@@ -2476,6 +2479,35 @@ function cursorStep(dir, big) {
   cursorTo(now === null || now === undefined ? sp[0] : Math.min(sp[1], Math.max(sp[0], now + dir * step)));
   return true;
 }
+// 前の区間・次の区間へ（カーソルのある区間から。区間の表の行を押すのと同じ動き。SP-10-71）
+function stepSection(dir) {
+  const L = mapLines(), n = lapsShown() && L && L.splits && L.splits.length ? L.splits.length + 1 : 0;
+  if (!n) { status('区間の線がありません（周の表の下の「区間を自動で置く」で置けます）', 'ng'); return; }
+  const heads = Array.from({ length: n }, (_, i) => { const r = sectionRange(i, n); return r ? r[0] : null; });
+  const i = GraphCalc.sectionStep(heads, Chart.cursor() ?? null, dir);
+  if (i === null) { status('区間の所が分かりません（基準の周の測位が足りない）', 'ng'); return; }
+  stopCursorPlay();
+  goSection(i, n);
+  status(`${(i > 0 && L.splitLabels && L.splitLabels[i - 1]) || `区${i + 1}`} へ動かしました（全${n}区間）`, 'ok');
+}
+const GRAPH_STEP = 1.5;           // ボタン・キーの1回で寄る倍率（地図の ＋ − と同じ）
+const lapsShown = () => !!(state.overlay && state.overlay.laps && state.overlay.laps.length);
+const graphShown = () => lapsShown() && VideoPane.soloIndex() === null && $('plots').getClientRects().length > 0;
+const GRAPH_BTNS = { gprev: () => stepSection(-1), gnext: () => stepSection(1), gzout: () => Chart.zoomBy(GRAPH_STEP), gzin: () => Chart.zoomBy(1 / GRAPH_STEP), gzfit: () => Chart.full() };
+for (const [id, f] of Object.entries(GRAPH_BTNS)) {
+  $(id).onclick = f;
+  $(id).onmousedown = (e) => e.preventDefault();     // 押してもボタンに居残らない（続けて押す Space を動画の再生に。地図の ＋ − と同じ）
+}
+function renderGraphNav() {
+  const on = lapsShown(), L = on && mapLines(), sec = !!(L && L.splits && L.splits.length);
+  $('gprev').disabled = $('gnext').disabled = !sec;
+  $('gzout').disabled = $('gzin').disabled = $('gzfit').disabled = !on;
+}
+// 選ぶ欄をマウスで変えたら、欄から外す（続けて押すキーが欄に取られないように）。キーで選んでいるときはそのまま
+let selByMouse = null;
+document.addEventListener('pointerdown', (e) => { selByMouse = e.target.closest && e.target.closest('select'); }, true);
+document.addEventListener('keydown', () => { selByMouse = null; }, true);
+document.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT' && e.target === selByMouse && !e.target.closest('dialog')) e.target.blur(); });
 document.addEventListener('keydown', (e) => {
   if (keysBlocked(e)) return;
   const k = e.key;
@@ -2493,6 +2525,11 @@ document.addEventListener('keydown', (e) => {
   if ((k === 'f' || k === 'F') && !e.shiftKey) {        // 動画を1本だけ画面いっぱいに・戻す（SP-10-62）
     if (VideoPane.soloIndex() !== null) { e.preventDefault(); setSolo(null); }
     else if (videoShown() && VideoPane.clipOf(0)) { e.preventDefault(); setSolo(0); }
+    return;
+  }
+  if (k === '[' || k === ']') { if (lapsShown()) { e.preventDefault(); stepSection(k === '[' ? -1 : 1); } return; }
+  if (k === '+' || k === '-' || k === '0') {
+    if (graphShown()) { e.preventDefault(); if (k === '0') Chart.full(); else Chart.zoomBy(k === '+' ? 1 / GRAPH_STEP : GRAPH_STEP); }
     return;
   }
   if (/^[1-9]$/.test(k) && !e.shiftKey && VideoPane.soloIndex() === null) {
@@ -2856,4 +2893,5 @@ function markPops() {
 }
 document.addEventListener('change', markPops);
 markPops();
+renderGraphNav();
 start();

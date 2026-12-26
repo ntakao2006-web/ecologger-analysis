@@ -1,4 +1,4 @@
-"""グラフの見出しと横軸（web/chart.js、SP-10-70）を、にせの画面（tests/chart_dom.js）で動かして確かめる（node が無ければ飛ばす）"""
+"""グラフの見出しと横軸（web/chart.js、SP-10-70・71）を、にせの画面（tests/chart_dom.js）で動かして確かめる（node が無ければ飛ばす）"""
 import json
 import shutil
 import subprocess
@@ -127,6 +127,32 @@ class HeadTest(ChartCase):
                 self.assertLess(p['b'], q['a'], (k, p, q))
         self.assertIn('1:00.0', [e['t'] for e in o['508,time,59.97'][1]])
         self.assertIn('780 m', [e['t'] for e in o['508,dist,26'][1]])
+
+
+class ZoomTest(ChartCase):
+    def test_zoom_around_cursor(self):
+        """拡大・縮小（SP-10-71）は、見えているカーソルの所を動かさない。見えていなければ真ん中。1周より広くはならない"""
+        o = self.run_js('const T = open(1, 508), C = T.Chart; out.full = C.range(); C.pin(600); C.zoomBy(1 / 1.5); out.a = C.range(); C.zoomBy(1.5); out.b = C.range();'
+                        'C.zoomBy(1 / 4); C.pinOnly(0); out.c = C.range(); C.zoomBy(0.5); out.d = C.range(); C.zoomBy(100); out.e = C.range();'
+                        'C.zoomBy(0.5); C.full(); out.f = C.range(); C.clear(); C.zoomBy(2); C.full(); out.g = C.range();')
+        lo, hi = o['full']
+        for k, v in (('a', o['a']),):
+            self.assertAlmostEqual(v[1] - v[0], (hi - lo) / 1.5, places=6)
+            self.assertAlmostEqual((600 - v[0]) / (v[1] - v[0]), 600 / hi, places=6)
+        for a, b in zip(o['b'], o['full']):
+            self.assertAlmostEqual(a, b, places=6)
+        self.assertAlmostEqual(sum(o['c']), sum(o['d']), places=6)
+        self.assertEqual((o['e'], o['f'], o['g']), (o['full'], o['full'], None))
+
+
+class KeysTest(unittest.TestCase):
+    def test_keys_are_listed(self):
+        """グラフのキーが、キーの一覧（?）と見出しのボタンの説明の両方に載っている"""
+        html = (HERE.parent / 'web' / 'index.html').read_text(encoding='utf-8')
+        keys, nav = html.split('id="keysdlg"')[1].split('</dialog>')[0], html.split('id="gnav"')[1].split('</span>')[0]
+        for k in '[]+-0':
+            self.assertIn(f'<kbd>{k}</kbd>', keys)
+            self.assertIn(f'キー {k} ', nav)
 
 
 if __name__ == '__main__':
