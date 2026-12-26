@@ -1,4 +1,4 @@
-"""グラフの数字の形（SP-10-70）と区間の送り先（SP-10-71。web/graphcalc.js）を node で確かめる（node が無ければ飛ばす）"""
+"""グラフ（web/graphcalc.js）の数字の形（SP-10-70）・区間の送り先（SP-10-71）・2点のあいだの数（SP-10-72）を node で確かめる（node が無ければ飛ばす）"""
 import json
 import shutil
 import subprocess
@@ -47,6 +47,13 @@ class GraphCalcTest(unittest.TestCase):
         self.assertEqual(o, [1, 0, 0, 2, 3, 3, 1, 0, 0])
         self.assertEqual(self.run_js('[C.sectionStep([0, null, 300], 10, 1), C.sectionStep([0, null, 300], 310, -1), C.sectionStep([null], 5, 1), C.sectionStep([], 5, 1)]'),
                          [2, 0, None, None])
+
+    def test_between(self):
+        """a 以上 b 以下の点だけの最小・最大・平均。両端の値は前後の点から補う。空欄は飛ばす"""
+        o = self.run_js('[[1, 3], [0.5, 2.5], [5, 9], [1.2, 1.4]].map(([a, b]) => C.between([0, 1, 2, 3, 4], [10, 30, null, -6, 8], a, b))')
+        self.assertEqual(o[0], {'min': -6, 'max': 30, 'mean': 12, 'iMin': 3, 'iMax': 1, 'from': 30, 'to': -6})
+        self.assertEqual(o[1], {'min': 30, 'max': 30, 'mean': 30, 'iMin': 1, 'iMax': 1, 'from': 20, 'to': 3})
+        self.assertEqual(o[2:], [None, None])
 
 
 if __name__ == '__main__':

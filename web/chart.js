@@ -11,6 +11,8 @@ const Chart = (() => {
   let marks = [];             // 区間の線の位置 [{x, label, sel}]（SP-10-37）
   let zero = false;           // 区間の頭で差を0にする（SP-10-38）
   let sel = null;             // Shift を押しながら引いている範囲 [始め, いま]
+  let meas = null;            // 測っている2点 {a, b}（横軸の値。b が null なら終点を待っている。SP-10-72）
+  const GRAB = 5;             // 測っている端をつかめる近さ（px）
 
   window.addEventListener('mouseup', () => { drag = null; });
 
@@ -242,6 +244,16 @@ const Chart = (() => {
       const a = px(Math.min(sel[0], sel[1]), w), b = px(Math.max(sel[0], sel[1]), w);
       g.fillStyle = css('--accent'); g.globalAlpha = 0.15; g.fillRect(a, top, b - a, h - top - PAD_B); g.globalAlpha = 1;
     }
+    if (meas) {                   // 測っている2点のあいだ（終点を待っているあいだは、始点からカーソルまで）
+      const b = meas.b ?? cursorX ?? meas.a, X = [px(meas.a, w), px(b, w)];
+      g.fillStyle = css('--accent'); g.globalAlpha = 0.1; g.fillRect(Math.min(...X), top, Math.abs(X[1] - X[0]), h - top - PAD_B); g.globalAlpha = 1;
+      g.strokeStyle = css('--accent'); g.lineWidth = 1;
+      for (const x of meas.b === null ? X.slice(0, 1) : X) {
+        const at = Math.round(x) + 0.5;
+        g.beginPath(); g.moveTo(at, top); g.lineTo(at, h - PAD_B); g.stroke();
+        g.fillRect(at - 2.5, top, 5, 9);       // つかむ所
+      }
+    }
     // 区間の線（縦の破線。札はいちばん上の段だけ）
     g.font = '10px "Yu Gothic UI", "Segoe UI", sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
     for (const m of marks) {
@@ -283,6 +295,7 @@ const Chart = (() => {
       const r = rangeDiff();
       p.rcells.forEach((cell, i) => {
         const e = r.find((q) => q.lap === c.laps[i]);
+        if (c.laps[i].ref) cell.root.style.visibility = 'hidden';      // 基準の周は、いつも0なので出さない
         cell.num.textContent = !e || e.lap.ref ? '' : e.d === null ? '—' : GraphCalc.signed(e.d, 3);
       });
     }
@@ -355,23 +368,41 @@ const Chart = (() => {
 
   function draw() { if (!data) return; for (const p of panels) drawPanel(p); drawAxis(); }
 
+  // 測っている端のうち、画面の横の位置 X がつかめるもの（'a'・'b'・無ければ null）。近い方
+  function edgeAt(X, w) {
+    if (!meas || meas.b === null) return null;
+    const d = (k) => Math.abs(px(meas[k], w) - X), k = d('a') < d('b') ? 'a' : 'b';
+    return d(k) <= GRAB ? k : null;
+  }
+
   function bind(cv) {
     cv.addEventListener('mousemove', (e) => {
       const r = cv.getBoundingClientRect(), x = xval(e.clientX - r.left, r.width);
       if (drag && drag.sel) { sel = [drag.x0, x]; draw(); return; }
+      if (drag && drag.edge) {          // 測っている端を動かす。カーソルも端に付いていく
+        if (!drag.moved && Math.abs(e.clientX - drag.px) < 3) return;
+        const [lo, hi] = fullRange();
+        drag.moved = true;
+        cursorX = meas[drag.edge] = Math.min(hi, Math.max(lo, x));
+        draw();
+        if (opts.onCursor) opts.onCursor(cursorX, 'hover');
+        if (opts.onMeasure) opts.onMeasure();
+        return;
+      }
       if (drag) {
         if (Math.abs(e.clientX - drag.px) < 3) return;
       const dx = (e.clientX - drag.px) / (r.width - PAD_L - PAD_R) * (drag.view[1] - drag.view[0]);
         setView(drag.view[0] - dx, drag.view[1] - dx);
         return;
       }
+      cv.style.cursor = edgeAt(e.clientX - r.left, r.width) ? 'ew-resize' : '';
       cursorX = x; draw();
       if (opts.onCursor) opts.onCursor(cursorX, 'hover');
     });
     cv.addEventListener('mouseleave', () => { drag = null; sel = null; cursorX = pinned; draw(); if (opts.onCursor) opts.onCursor(cursorX, 'leave'); });
     cv.addEventListener('mousedown', (e) => {
       const r = cv.getBoundingClientRect();
-      drag = { px: e.clientX, view: view.slice(), sel: e.shiftKey, x0: xval(e.clientX - r.left, r.width) };
+      drag = { px: e.clientX, view: view.slice(), sel: e.shiftKey, edge: e.shiftKey ? null : edgeAt(e.clientX - r.left, r.width), x0: xval(e.clientX - r.left, r.width) };
       e.preventDefault();
     });
     cv.addEventListener('mouseup', (e) => {     // 動かさずに離したら、その所にカーソルを留める。Shift で引いたらその範囲に寄る
@@ -381,7 +412,7 @@ const Chart = (() => {
         return;
       }
       sel = null;
-      if (drag && Math.abs(e.clientX - drag.px) < 3) {
+      if (drag && !drag.moved && Math.abs(e.clientX - drag.px) < 3) {
         const r = cv.getBoundingClientRect();
         pinned = cursorX = xval(e.clientX - r.left, r.width); draw();
         if (opts.onCursor) opts.onCursor(cursorX, 'pin');
@@ -407,13 +438,14 @@ const Chart = (() => {
 
   return {
     // data：/api/overlay の返事。o：{x: 'dist'|'time', channels: [{name,label,unit,kind}], color(key), onCursor(x, 'hover'|'leave'|'pin'), offset 線のずれの段を出すか,
-    //   shift(lap, t) 時間の横軸でずらして描く時刻（無ければ周の頭からの秒のまま）, lapTime(lap, x) カーソルのときのその周の時刻}
+    //   onMeasure() 測っている端を動かした, shift(lap, t) 時間の横軸でずらして描く時刻（無ければ周の頭からの秒のまま）, lapTime(lap, x) カーソルのときのその周の時刻}
     show(el, d, o, keepView) {
       root = el; data = d; opts = o;
       buildPanels(); layout();
       const full = fullRange();
       view = keepView && view && viewX === o.x && view[1] <= full[1] * 1.001 ? view : full;
-      if (viewX !== o.x) cursorX = pinned = null;
+      if (viewX !== o.x) cursorX = pinned = meas = null;
+      if (meas && Math.max(meas.a, meas.b ?? 0) > full[1]) meas = null;      // 短いコースの周に替わった
       viewX = o.x;
       draw();
     },
@@ -452,8 +484,26 @@ const Chart = (() => {
     },
     // 全体に戻す（ダブルクリックと同じ）
     full() { if (data) { view = fullRange(); draw(); } },
+    // 測る（SP-10-72）：カーソルの所を始点にし、もう一度で終点にする。2点が決まっていれば、新しい始点から測り直す
+    // → 'start'・'end'。カーソルが無い・始点と同じ所なら null
+    measureStep() {
+      if (!data || cursorX === null) return null;
+      if (meas && meas.b === null) {
+        if (meas.a === cursorX) return null;
+        meas.b = cursorX;
+      } else meas = { a: cursorX, b: null };
+      draw();
+      return meas.b === null ? 'start' : 'end';
+    },
+    // 測っている2点 {a, b}（小さい方が a。終点を待っているあいだは b が null）。測っていなければ null
+    measure() { return !data || !meas ? null : meas.b === null ? { a: meas.a, b: null } : { a: Math.min(meas.a, meas.b), b: Math.max(meas.a, meas.b) }; },
+    measureClear() { meas = null; if (data && root) draw(); },
+    // 周の i 番目の点の横軸の値（分からなければ null）
+    xAt(lap, i) { const a = data && xs(lap); return a ? a[i] ?? null : null; },
+    // 出しているチャンネルの段 [{name, label（単位つき）, dec 小数の桁, state}]
+    channels() { return panels.filter((p) => p.kind === 'chan').map((p) => ({ name: p.name, label: nameOf(p), dec: p.dec, state: p.state })); },
     // カーソルだけを留める（動画には知らせない。区間の表から2周の動画を別の瞬間に並べるとき）
     pinOnly(x) { if (!data) return; pinned = cursorX = x; draw(); },
-    clear() { data = null; panels = []; if (root) root.textContent = ''; },
+    clear() { data = null; meas = null; panels = []; if (root) root.textContent = ''; },
   };
 })();

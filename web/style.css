@@ -180,6 +180,7 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .gnav button:not(:disabled):hover { color: var(--text); background: var(--row); }
 .gnav button:not(:disabled):active { background: var(--line); }
 .gnav button:disabled { opacity: .45; }
+.gnav button.on { color: var(--accent); font-weight: 600; }
 .chanpick { position: relative; font-size: 12px; }
 .chanpick summary { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; list-style: none; }
 .chanlist { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-top: 4px;
@@ -211,6 +212,21 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .plots { flex: 1; min-height: 0; overflow-y: auto; }
 .plot { position: relative; }
 .plot canvas, .xaxis { display: block; width: 100%; cursor: crosshair; }
+/* 2点のあいだの数（SP-10-72）。グラフの下に出し、高くなりすぎたら中で流す */
+.measure { flex: none; max-height: 38%; overflow: auto; border-top: 1px solid var(--line); margin-top: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mhead { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 3px 0 2px; }
+.mhead b { font-weight: 600; }
+.mlap { display: inline-flex; align-items: center; gap: 4px; }
+.mlap .pdif { margin: 0; }
+.mdot { display: inline-block; width: 8px; height: 3px; margin-right: 4px; vertical-align: middle; }
+.mtable { width: auto; font-size: 12px; line-height: 1.35; }
+.mtable th { position: sticky; top: 0; background: var(--panel); font-size: 11px; padding: 0 0 1px 14px; }
+.mtable td { padding: 1px 0 1px 14px; text-align: right; }
+.mtable th:first-child, .mtable td:first-child { width: auto; padding-left: 0; text-align: left; }
+.mtable tbody tr:nth-child(even) { background: none; }
+.mtable tr.mfirst td { border-top: 1px solid var(--line); }
+.mtable td.mgo { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.mtable td.mgo:hover { color: var(--accent); }
 /* 段の見出し：左に名前と単位、右に周ごとの値の列（幅は chart.js が全部の段で同じにする）。SP-10-70 */
 .plothead { position: absolute; left: 52px; top: 3px; right: 10px; font-size: 11px; line-height: 14px; pointer-events: none; }
 .prow { display: flex; white-space: nowrap; }
@@ -218,7 +234,7 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .prange .pleft { color: var(--muted); }
 .pname { color: var(--muted); font-weight: 600; }
 .pval { flex: none; display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; color: var(--text); }
-.pval i { flex: none; width: 8px; height: 3px; margin-right: 3px; }
+.pval i { flex: none; width: 8px; height: 3px; margin-right: 4px; }
 .pnum, .pdif { flex: none; text-align: right; }
 .pdif { margin-left: 4px; color: var(--muted); }
 .map { display: flex; flex-direction: column; }

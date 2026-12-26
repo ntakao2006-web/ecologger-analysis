@@ -1,4 +1,4 @@
-"""グラフの見出しと横軸（web/chart.js、SP-10-70・71）を、にせの画面（tests/chart_dom.js）で動かして確かめる（node が無ければ飛ばす）"""
+"""グラフの見出しと横軸（web/chart.js、SP-10-70〜72）を、にせの画面（tests/chart_dom.js）で動かして確かめる（node が無ければ飛ばす）"""
 import json
 import shutil
 import subprocess
@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ecoanalysis import server
+from ecoanalysis import ai, server
 from ecoanalysis.sample import write_sample
 
 HERE = Path(__file__).resolve().parent
@@ -30,7 +30,7 @@ function open(laps, w, o) {
     return line ? line.cls('pval').slice().reverse().map((c) => {
       const n = c.cls('pnum')[0], d = c.cls('pdif')[0], dw = d ? parseInt(d.style.width, 10) + 4 : 0, nw = parseInt(n.style.width, 10);
       const e = { val: n.textContent, dif: d ? d.textContent : null, right: at + dw, fits: T.wide(n.textContent) <= nw && (!d || T.wide(d.textContent) <= dw) };
-      at += dw + nw + 11 + parseInt(c.style.marginLeft, 10);
+      at += dw + nw + 12 + parseInt(c.style.marginLeft, 10);
       return e;
     }).reverse() : null;
   });
@@ -145,12 +145,63 @@ class ZoomTest(ChartCase):
         self.assertEqual((o['e'], o['f'], o['g']), (o['full'], o['full'], None))
 
 
+class MeasureTest(ChartCase):
+    DRAG = '''
+const X = (T, v) => { const [a, b] = T.Chart.range(); return 52 + (v - a) / (b - a) * (508 - 62); };
+const ev = (T, name, x, o) => T.root.querySelectorAll('canvas')[1].on[name](Object.assign({ clientX: x, preventDefault() {}, shiftKey: false }, o));
+const mark = (T, a, b) => { T.Chart.pin(a); T.Chart.measureStep(); T.Chart.pin(b); return T.Chart.measureStep(); };
+'''
+
+    def test_steps(self):
+        o = self.run_js(self.DRAG + 'const T = open(3, 508), C = T.Chart; out.a = [C.measureStep(), C.measure()]; C.pin(900);'
+                        'out.b = [C.measureStep(), C.measure(), C.measureStep()]; C.pin(400); out.c = [C.measureStep(), C.measure()];'
+                        'C.pin(100); out.d = [C.measureStep(), C.measure()]; C.measureClear(); out.e = C.measure(); mark(T, 1, 2); C.clear(); out.f = C.measure();')
+        self.assertEqual(o['a'], [None, None])                                          # カーソルが無い
+        self.assertEqual(o['b'], ['start', {'a': 900, 'b': None}, None])                # 同じ所は終点にしない
+        self.assertEqual(o['c'], ['end', {'a': 400, 'b': 900}])                         # 逆に決めても、小さい方が始め
+        self.assertEqual(o['d'], ['start', {'a': 100, 'b': None}])                      # 3回目は測り直し
+        self.assertEqual((o['e'], o['f']), (None, None))
+
+    def test_drag_edge(self):
+        """端をつかむと端だけが動く。端の外のドラッグと、Shift＋ドラッグ（端の上からでも）は今までどおり"""
+        o = self.run_js(self.DRAG + 'const T = open(3, 508), C = T.Chart; mark(T, 400, 900); C.zoom(200, 1200); const r0 = C.range();'
+                        'const drag = (a, b, o) => { ev(T, "mousedown", a, o); ev(T, "mousemove", b); ev(T, "mouseup", b); ev(T, "mouseleave", 0); };'
+                        'drag(X(T, 900), X(T, 1000)); out.edge = [C.measure(), C.range(), r0];'
+                        'drag(X(T, 400), X(T, 1100)); out.cross = C.measure();'
+                        'drag(X(T, 700), X(T, 700) - 40); out.pan = [C.measure(), C.range()[0] > r0[0] + 1]; C.zoom(200, 1200);'
+                        'drag(X(T, 1000), X(T, 600), { shiftKey: true }); out.shift = [C.measure(), C.range()];')
+        self.assertEqual(o['edge'][1], o['edge'][2])
+        for got, want in ((o['edge'][0], (400, 1000)), (o['cross'], (1000, 1100)), (o['pan'][0], (1000, 1100)), (o['shift'][0], (1000, 1100))):
+            self.assertAlmostEqual(got['a'], want[0], places=6)
+            self.assertAlmostEqual(got['b'], want[1], places=6)
+        self.assertTrue(o['pan'][1])
+        self.assertAlmostEqual(o['shift'][1][0], 600, places=6)
+        self.assertAlmostEqual(o['shift'][1][1], 1000, places=6)
+
+    def test_same_as_get_view(self):
+        """チャンネルごと・周ごとの最小・最大・平均が、AI の get_view の範囲の数（ecoanalysis/ai.py）と同じ"""
+        o = self.run_js('const C = (new Function("module", require("fs").readFileSync(require("path").join(web, "graphcalc.js"), "utf8") + "; return module.exports;"))({});'
+                        'for (const [a, b] of [[250, 700], [0, 1800], [1234.5, 1236]]) out[[a, b]] = all.overlays[3].laps.map((l) => {'
+                        ' const s = [all.lapTime(l, a, "dist"), all.lapTime(l, b, "dist")];'
+                        ' return { key: l.key, s, v: Object.fromEntries(Object.entries(l.channels).map(([c, y]) => [c, C.between(l.t, y, ...s)])) }; });')
+        for span, laps in o.items():
+            a, b = map(float, span.split(','))
+            ai.set_view(self.store, {'laps': [x['key'] for x in laps], 'ref': laps[0]['key'], 'channels': CHANNELS,
+                                     'range': {'x': [a, b], 'at': {x['key']: x['s'] for x in laps}, 'zoomed': True}})
+            for want, got in zip(ai.view(self.store)['screen']['range']['laps'], laps):
+                self.assertEqual(want['key'], got['key'])
+                self.assertAlmostEqual(want['took_s'], got['s'][1] - got['s'][0], delta=0.0006)
+                for c in CHANNELS:
+                    for k in ('min', 'max', 'mean'):
+                        self.assertAlmostEqual(want['values'][c][k], got['v'][c][k], delta=0.00006, msg=(span, c, k))
+
+
 class KeysTest(unittest.TestCase):
     def test_keys_are_listed(self):
         """グラフのキーが、キーの一覧（?）と見出しのボタンの説明の両方に載っている"""
         html = (HERE.parent / 'web' / 'index.html').read_text(encoding='utf-8')
         keys, nav = html.split('id="keysdlg"')[1].split('</dialog>')[0], html.split('id="gnav"')[1].split('</span>')[0]
-        for k in '[]+-0':
+        for k in '[]+-0M':
             self.assertIn(f'<kbd>{k}</kbd>', keys)
             self.assertIn(f'キー {k} ', nav)
 
