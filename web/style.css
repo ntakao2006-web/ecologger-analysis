@@ -163,7 +163,6 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .sectable tr.secrow { cursor: pointer; }
 .sectable tr.secrow:hover td { background: var(--row); }
 .sectable td.brakecell { text-decoration: underline dotted; text-underline-offset: 3px; }
-.prange { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
 .secname { width: 12em; font: inherit; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--text); }
 .secedit button { padding: 1px 8px; font-size: 12px; }
 .sectable .lapdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
@@ -201,14 +200,21 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .lrfoot button { font-size: 12px; padding: 3px 10px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin-bottom: 4px; }
 .legend .lg { display: inline-flex; align-items: center; gap: 5px; }
-.legend i, .pval i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
 .legend .ref { font-weight: 700; }
 .plots { flex: 1; min-height: 0; overflow-y: auto; }
 .plot { position: relative; }
 .plot canvas, .xaxis { display: block; width: 100%; cursor: crosshair; }
-.plothead { position: absolute; left: 52px; top: 2px; right: 10px; display: flex; gap: 10px; font-size: 11px; pointer-events: none; white-space: nowrap; overflow: hidden; }
+/* 段の見出し：左に名前と単位、右に周ごとの値の列（幅は chart.js が全部の段で同じにする）。SP-10-70 */
+.plothead { position: absolute; left: 52px; top: 3px; right: 10px; font-size: 11px; line-height: 14px; pointer-events: none; }
+.prow { display: flex; white-space: nowrap; }
+.pleft { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.prange .pleft { color: var(--muted); }
 .pname { color: var(--muted); font-weight: 600; }
-.pval { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; color: var(--text); }
+.pval { flex: none; display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; color: var(--text); }
+.pval i { flex: none; width: 8px; height: 3px; margin-right: 3px; }
+.pnum, .pdif { flex: none; text-align: right; }
+.pdif { margin-left: 4px; color: var(--muted); }
 .map { display: flex; flex-direction: column; }
 .mapcv { flex: 1; min-height: 0; width: 100%; display: block; cursor: pointer; }
 /* 地図の右下の ＋ − ⛶（SP-10-61。タッチパッドに頼らずポチポチ寄せる。下の出典の字にかからない高さ） */
