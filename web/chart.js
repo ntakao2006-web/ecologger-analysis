@@ -151,7 +151,7 @@ const Chart = (() => {
       cv.style.height = each + 'px';
       wrap.append(head, cv);
       root.append(wrap);
-      p.canvas = cv; p.head = head; p.h = each;
+      p.canvas = cv; p.head = head; p.h = each; p.headKey = null;      // 見出しの中身も作り直す
     }
     const axis = document.createElement('canvas');
     axis.className = 'xaxis';

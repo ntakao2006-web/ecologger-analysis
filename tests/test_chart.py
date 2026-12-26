@@ -84,6 +84,14 @@ class HeadTest(ChartCase):
                 self.assertTrue(all(c['fits'] for c in row), (n, row))
         self.assertEqual([len(o[n][0]) for n in ('1', '3')], [1, 3])
 
+    def test_heads_stay_after_resize(self):
+        """枠の大きさが変わって段を作り直しても（M の表を出したときなど）、見出しの名前と値が消えない"""
+        r = self.run_js("""const T = open(3, 900); T.Chart.pin(500);
+const read = () => T.root.cls('plothead').map((h) => h.textContent);
+out.before = read(); T.Chart.redraw(); out.after = read();""")
+        self.assertTrue(all(r['before']))
+        self.assertEqual(r['before'], r['after'])
+
     def test_diff_from_reference(self):
         """比べる周の値の右に、基準の周との差が出る。基準の周と差の段には出ない。周が多ければ差から省く"""
         o = self.run_js('for (const n of [3, 8]) { const T = open(n, 508); T.Chart.pin(700); out[n] = T.head(); }')
