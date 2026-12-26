@@ -44,7 +44,14 @@ select { max-width: 260px; }
 .drawer { display: flex; min-width: 0; min-height: 0; }
 .drawer > .pane { flex: 1 1 0px; }
 .drawer.shutting > .pane { opacity: .45; }
-.lapstrip { flex: 0 0 22px; margin-right: 8px; padding: 8px 0; writing-mode: vertical-rl; font-size: 12px; color: var(--muted); border-radius: 6px; }
+/* 周の一覧の見出し：1段目の右の角は、いつも «（しまう）（幅を狭めても下の段へ落とさない）。ほかの道具は2段目から */
+.pbtn.foldbtn { margin-left: auto; flex: none; white-space: nowrap; font-size: 16px; line-height: 1; padding: 4px 10px 6px; color: var(--text); background: var(--row); border-color: var(--muted); }
+.pbtn.foldbtn:hover, .pbtn.foldbtn:focus-visible { color: var(--accent); border-color: var(--accent); }
+.laps .phead { gap: 6px; }
+.brk { flex: 0 0 100%; height: 0; margin-top: -6px; }
+.layout.maxed .pbtn.foldbtn { display: none; }
+.lapstrip { flex: 0 0 26px; margin-right: 8px; padding: 12px 0; writing-mode: vertical-rl; display: flex; align-items: center; justify-content: flex-start; gap: 6px; font-size: 13px; color: var(--text); border-radius: 6px; }
+.lapstrip .chev { writing-mode: horizontal-tb; font-size: 16px; line-height: 1; }
 .lapstrip:hover { color: var(--accent); border-color: var(--accent); }
 .ltabs { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
 .ltab { font-size: 12px; padding: 3px 10px; border-radius: 6px 6px 0 0; border-bottom-width: 2px; color: var(--muted); }
@@ -96,8 +103,12 @@ body.resizing video, body.resizing canvas, body.moving video, body.moving canvas
 .run { margin-bottom: 2px; }
 details.srun > summary.shead { cursor: pointer; list-style: none; }
 details.srun > summary.shead::-webkit-details-marker { display: none; }
-details.srun > summary.shead::before { content: '▸'; color: var(--muted); font-size: 10px; }
-details.srun[open] > summary.shead::before { content: '▾'; }
+/* たたむ・開くの箱（＋・−）。走行・スティント・全部で同じ形（CAD のツリーや Excel のアウトラインと同じ見方） */
+.treebox, details.srun > summary.shead::before { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; padding: 0; border: 1px solid var(--muted); border-radius: 3px;
+  background: var(--panel); color: var(--text); font-size: 13px; line-height: 1; font-weight: 400; vertical-align: -3px; }
+.treebox:hover, tr.stint:hover .treebox, details.srun > summary.shead:hover::before { color: var(--accent); border-color: var(--accent); }
+details.srun > summary.shead::before { content: '+'; }
+details.srun[open] > summary.shead::before { content: '−'; }
 details.srun > .sinfo { margin-left: 16px; }
 details.srun > .note { margin: 2px 0 4px 16px; }
 .shead { display: flex; align-items: center; gap: 8px; }
@@ -106,8 +117,8 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .laptable tr.stint td { background: var(--bg); border-top: 1px solid var(--line); padding: 4px 4px 3px; font-size: 12px; cursor: pointer; text-align: left;
   font-variant-numeric: tabular-nums; }
 .laptable tr.stint:hover td { background: var(--row); }
-.laptable tr.stint .sbox { width: 0; min-width: 100%; white-space: normal; line-height: 1.5; }
-.laptable tr.stint .fold { display: inline-block; width: 14px; color: var(--muted); }
+.laptable tr.stint .sbox { position: sticky; left: 4px; width: calc(100cqw - 8px); white-space: normal; line-height: 1.5; }    /* 横に送っても、見出しと箱は残す */
+.laptable tr.stint .treebox { margin-right: 6px; }
 .laptable tr.stint .verdict { margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; border: 1px solid currentColor; }
 .laptable tr.stint .verdict.good { color: var(--ok); } .laptable tr.stint .verdict.ok { color: var(--accent); }
 .laptable tr.stint .verdict.warn { color: var(--warn); } .laptable tr.stint .verdict.bad { color: var(--ng); }
@@ -119,6 +130,12 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .laptable { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .laptable th { text-align: right; font-weight: 600; color: var(--muted); font-size: 12px; padding: 2px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .laptable th:first-child { width: 22px; }
+/* 周の一覧：横に送っても、選ぶ箱・★・周の番号は左に残す（Excel の「ウィンドウ枠の固定」と同じ） */
+.tablewrap:has(> .laplist) { container-type: inline-size; }
+.laplist tbody tr { background: var(--panel); }
+.laplist tr > :nth-child(-n+3):not([colspan]) { position: sticky; z-index: 1; background: inherit; }
+.laplist thead tr { background: var(--panel); }
+.laplist tr > :nth-child(1):not([colspan]) { left: 0; min-width: 28px; } .laplist tr > :nth-child(2) { left: 28px; min-width: 20px; } .laplist tr > :nth-child(3) { left: 48px; }
 .laptable td { padding: 2px 4px; white-space: nowrap; }
 .laptable tbody tr:nth-child(even) { background: var(--row); }
 .laptable tr.best { background: var(--best); }
@@ -129,6 +146,7 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 /* 周の選び方（SP-10-56）：行を押して選ぶ。選んだ行はその周の線の色で薄く塗り（app.js の paintSwatches）、基準の周に ★、比べる周は字を太く */
 .laptable tr[data-key] { cursor: pointer; user-select: none; }
 .laptable tr[data-key]:hover td { background: rgba(127, 127, 127, 0.12); }
+.laplist tr[data-key]:hover > :nth-child(-n+3) { background: color-mix(in srgb, rgb(127, 127, 127) 12%, var(--panel)); }
 .laptable tr.isfocus td.num, .laptable tr.isbase td.num { font-weight: 700; }
 .laptable th.star { width: 16px; text-align: center; cursor: help; }
 .laptable td.star { padding: 0; text-align: center; }
@@ -212,16 +230,15 @@ details.srun > .note { margin: 2px 0 4px 16px; }
 .plots { flex: 1; min-height: 0; overflow-y: auto; }
 .plot { position: relative; }
 .plot canvas, .xaxis { display: block; width: 100%; cursor: crosshair; }
-/* 2点のあいだの数（SP-10-72）。グラフの下に出し、高くなりすぎたら中で流す */
+/* なぞった範囲の、周どうしの比べ（SP-10-72）。グラフの下に出し、高くなりすぎたら中で流す */
 .measure { flex: none; max-height: 38%; overflow: auto; border-top: 1px solid var(--line); margin-top: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .mhead { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 3px 0 2px; }
 .mhead b { font-weight: 600; }
-.mlap { display: inline-flex; align-items: center; gap: 4px; }
-.mlap .pdif { margin: 0; }
 .mdot { display: inline-block; width: 8px; height: 3px; margin-right: 4px; vertical-align: middle; }
 .mtable { width: auto; font-size: 12px; line-height: 1.35; }
 .mtable th { position: sticky; top: 0; background: var(--panel); font-size: 11px; padding: 0 0 1px 14px; }
 .mtable td { padding: 1px 0 1px 14px; text-align: right; }
+.mtable .mdif { padding-left: 6px; color: var(--muted); }
 .mtable th:first-child, .mtable td:first-child { width: auto; padding-left: 0; text-align: left; }
 .mtable tbody tr:nth-child(even) { background: none; }
 .mtable tr.mfirst td { border-top: 1px solid var(--line); }

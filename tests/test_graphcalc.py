@@ -49,11 +49,21 @@ class GraphCalcTest(unittest.TestCase):
                          [2, 0, None, None])
 
     def test_between(self):
-        """a 以上 b 以下の点だけの最小・最大・平均。両端の値は前後の点から補う。空欄は飛ばす"""
+        """a 以上 b 以下の点だけの最小・最大・平均。空欄は飛ばす"""
         o = self.run_js('[[1, 3], [0.5, 2.5], [5, 9], [1.2, 1.4]].map(([a, b]) => C.between([0, 1, 2, 3, 4], [10, 30, null, -6, 8], a, b))')
-        self.assertEqual(o[0], {'min': -6, 'max': 30, 'mean': 12, 'iMin': 3, 'iMax': 1, 'from': 30, 'to': -6})
-        self.assertEqual(o[1], {'min': 30, 'max': 30, 'mean': 30, 'iMin': 1, 'iMax': 1, 'from': 20, 'to': 3})
+        self.assertEqual(o[0], {'min': -6, 'max': 30, 'mean': 12, 'iMin': 3, 'iMax': 1})
+        self.assertEqual(o[1], {'min': 30, 'max': 30, 'mean': 30, 'iMin': 1, 'iMax': 1})
         self.assertEqual(o[2:], [None, None])
+
+    def test_range_text(self):
+        """なぞった範囲の文：距離の横軸では秒、時間の横軸では進んだ距離で比べる"""
+        o = self.run_js('''(() => { const r = { name: '19周', ref: true, took: 16.251, dist: 505 }, a = { name: '17周', took: 16.590, dist: 487 }, b = { name: '16周', took: 16.151, dist: 510 };
+            const n = { name: '9周', took: null, dist: null }, s = { name: '8周', took: 16.2512, dist: 505.2 };
+            return [['dist', 400, [r, a]], ['dist', 400, [r, a, b, n]], ['dist', 400, [r]], ['dist', 400, [r, s]], ['time', 20, [a, r]], ['time', 20, [r]], ['dist', 400, [a]]].map((x) => C.rangeText(...x)); })()''')
+        self.assertEqual(o, ['この400 mで、17周は19周より 0.339 秒遅い',
+                             'この400 mで、19周とくらべて：17周は 0.339 秒遅い、16周は 0.100 秒速い',
+                             'この400 mに 16.251 秒かかった（19周）', 'この400 mで、8周は19周と同じ', 'この20.0 秒で、17周は19周より 18 m 短く進んだ',
+                             'この20.0 秒で 505 m 進んだ（19周）', 'この400 m：基準の周の値がありません'])
 
 
 if __name__ == '__main__':

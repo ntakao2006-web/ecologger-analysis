@@ -90,8 +90,8 @@ console.log(JSON.stringify(out));
 RULER = r"""
 const fs = require('fs'), vm = require('vm');
 const noop = () => {};
-const texts = [];
-const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 10 }) : k === 'fillText' ? (s) => texts.push(String(s)) : noop),
+const texts = [], infoAt = [];
+const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 10 }) : k === 'fillText' ? (s, x, y) => { texts.push(String(s)); if (/km\/h/.test(s)) infoAt.push([x, y]); } : noop),
                               set: (t, k, v) => { t[k] = v; return true; } });
 const on = { cv: {}, win: {} };
 const add = (o) => (k, f) => { (o[k] = o[k] || []).push(f); };
@@ -114,6 +114,8 @@ M.show({ origin: [38.14, 140.78], laps: [ref, other] });
 M.setCursor(500);
 const out = {};
 out.info = texts.filter((v) => /km\/h|右 |秒/.test(v));
+infoAt.length = 0; M.setCursor(1400); const at2 = infoAt.slice(-2); infoAt.length = 0; M.setCursor(500);
+out.infoAt = [infoAt.slice(-2), at2];
 const before = M.toScreen(38.14, 140.78);
 const ev = (x, y, shift) => ({ button: 0, clientX: x, clientY: y, shiftKey: shift, preventDefault: noop });
 const k = 268 / 600 * 0.95;                  // 全体（直径 600 m を少し余らせる）に収めたときの倍率のおよそ
@@ -141,6 +143,9 @@ class CourseMapTest(unittest.TestCase):
         self.assertIn('100 km/h', o['info'])                   # カーソルの所の数：速さ・横のずれ・タイムの差
         self.assertIn('右 1.5 m', o['info'])
         self.assertIn('+0.250 秒', o['info'])
+        self.assertEqual(o['infoAt'][0], o['infoAt'][1])      # 車がどこにいても左上の隅のまま（SP-10-73）
+        self.assertEqual(len(o['infoAt'][0]), 2)
+        self.assertTrue(all(x < 100 and y < 50 for x, y in o['infoAt'][0]))
         self.assertEqual(len(o['rulerTexts']), 1)              # 物差しの距離が出る
         self.assertRegex(o['rulerTexts'][0], r'^\d+(\.\d)? m$')
         self.assertEqual(o['afterUp'], [])                    # 離すと消える（縮尺の「100m」は単位の前に空白が無い）

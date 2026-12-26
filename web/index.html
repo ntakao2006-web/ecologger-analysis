@@ -48,6 +48,7 @@
         <label title="セクターのタイムを並べます"><input type="radio" name="lapview" value="time" checked>タイム</label>
         <label title="グラフに出しているチャンネルの、周ごとの最大・最小・平均を並べます。列ごとに良い端を緑・悪い端を赤にします"><input type="radio" name="lapview" value="val">値</label>
       </div>
+      <button id="lapsfold" class="pbtn foldbtn" type="button" aria-label="周の一覧をしまう" title="周の一覧をしまって、ほかの枠を広げます（左端の「» 周の一覧を開く」で戻ります）">«</button><span class="brk"></span>
       <select id="lapstat" aria-label="周ごとの値の出し方" hidden><option value="0">最大</option><option value="1">最小</option><option value="2">平均</option></select>
       <select id="lapsort" aria-label="周の並べ方" title="走った順：上が古い周・下が新しい周。速い順：タイムの速い周を上に（スティントで分けているときは、スティントの中で）"><option value="time">走った順</option><option value="fast">速い順</option></select>
       <label class="chk" title="スティント（ピットで止まるまで続けて走った周）ごとに見出しの行を入れて分けます。走行が変わるか、ベストの2倍より遅い周（止まった周）か、前の周から30秒より空いた周で分けます"><input type="checkbox" id="lapstint"> スティント</label>
@@ -63,7 +64,7 @@
         </div>
       </details>
       <button id="lapsclear" class="pbtn" type="button" hidden title="選んでいる周をすべて外します">すべて外す</button>
-      <button id="lapsfold" class="pbtn" type="button" title="周の一覧を閉じて、ほかの枠を広げる（左端の細い帯を押すと開く）">◂</button><button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button></div>
+      <button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button></div>
     <div id="message" class="message" hidden></div>
     <div id="sessions"><p class="empty">「走行を開く…」で、走行のフォルダー（名前が .ecorun で終わるもの）を選びます。別の日の走行も続けて開けます。</p></div>
     <div id="secbox" class="secbox" hidden></div>
@@ -78,7 +79,7 @@
       <details class="chanpick"><summary>チャンネル</summary><div id="chanlist" class="chanlist"></div></details>
       <label class="refpick">基準 <select id="refsel"></select></label>
       <span class="gnav" id="gnav">
-        <button id="gprev" type="button" title="前の区間へ（キー [ ）。区間の表の行を押すのと同じ" aria-label="前の区間">‹区</button><button id="gnext" type="button" title="次の区間へ（キー ] ）。区間の表の行を押すのと同じ" aria-label="次の区間">区›</button><button id="gzout" type="button" title="カーソルの所を中心に縮小（キー - ）" aria-label="縮小">−</button><button id="gzin" type="button" title="カーソルの所を中心に拡大（キー + ）" aria-label="拡大">＋</button><button id="gzfit" type="button" title="全体に戻す（キー 0 。グラフのダブルクリックと同じ）">全体</button><button id="gmeas" type="button" aria-pressed="false" title="2点のあいだの差・最小・最大・平均を測る（キー M ）。カーソルの所が始点、もう一度押すと終点。端はつかんで動かせる。Esc で消す">測る</button>
+        <button id="gprev" type="button" title="前の区間へ（キー [ ）。区間の表の行を押すのと同じ" aria-label="前の区間">‹区</button><button id="gnext" type="button" title="次の区間へ（キー ] ）。区間の表の行を押すのと同じ" aria-label="次の区間">区›</button><button id="gzout" type="button" title="カーソルの所を中心に縮小（キー - ）" aria-label="縮小">−</button><button id="gzin" type="button" title="カーソルの所を中心に拡大（キー + ）" aria-label="拡大">＋</button><button id="gzfit" type="button" title="全体に戻す（キー 0 。グラフのダブルクリックと同じ）">全体</button>
       </span>
       <span class="grow"></span>
       <details class="pop" id="graphopts"><summary class="pbtn" title="グラフの設定（線のずれ・区間の頭で差を0に・そろえる）" aria-label="グラフの設定">⚙</summary>
@@ -87,7 +88,7 @@
           <label class="refpick" title="基準の周との差のグラフを、区間ごとにその頭で0から描きます。1つのコーナーの中で得・損がどう増えるかを見るため（区間の線があるときだけ）"><input type="checkbox" id="zerosec" disabled> 区間の頭で差を0に</label>
           <label class="refpick" title="時間の横軸と、地図の「同じ時間」の置き方で、各周の時刻をどこでそろえるか。区間の頭なら、区間の線を越えた時刻を基準の周とそろえ、そこからの経過時間で並べます（区間の線があるときだけ）">そろえる <select id="alignsel">
         <option value="lap">周の頭</option><option value="section">区間の頭</option></select></label>
-          <p class="note" title="値の右の小さな数は、基準の周との差です（周が多くて入りきらないときは出しません）。拡大しているときは、差の段の見出しの2行目に、見ている範囲の頭から終わりまでのタイムの差を周ごとに出します（＋は基準の周より遅れた。区間の頭で0にしていても、0にしない差で）">ホイールで拡大・ドラッグで移動・Shift＋ドラッグで範囲に寄る・ダブルクリックで全体</p>
+          <p class="note" title="値の右の小さな数は、基準の周との差です（周が多くて入りきらないときは出しません）。拡大しているときは、差の段の見出しの2行目に、見ている範囲の頭から終わりまでのタイムの差を周ごとに出します（＋は基準の周より遅れた。区間の頭で0にしていても、0にしない差で）">ホイールで拡大・ドラッグで移動・Shift＋ドラッグで範囲を比べる・ダブルクリックで全体</p>
         </div>
       </details>
       <button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button>
@@ -136,7 +137,7 @@
           <label class="refpick" title="前後Gが −0.1 G より小さい所（減速）を点線にします"><input type="checkbox" id="decdot"> 減速を点線</label>
           <label class="refpick" title="測位の点ごとに、精度（hacc）の大きさの円を薄く描きます。線のずれが測位のせいか走りのせいかを見分けるため"><input type="checkbox" id="accring"> 測位の精度</label>
           <span class="poprow"><label class="refpick" title="周ごとに、ブレーキの踏み始め▼・離した所▲（圧があれば圧、無ければスイッチか前後Gから）と、選んだチャンネルのいちばん低い所●・高い所○を置きます"><input type="checkbox" id="markson"> 印</label> <select id="markch" hidden title="いちばん低い所・高い所を拾うチャンネル"></select></span>
-          <label class="refpick" title="カーソルの所（基準の周の車の横）に、周ごとの速さ・基準の線からの横のずれ・タイムの差を出します。2点の距離は、図の上で Shift を押しながらドラッグすると測れます"><input type="checkbox" id="curinfo"> カーソルの数</label>
+          <label class="refpick" title="カーソルの所の、周ごとの速さ・基準の線からの横のずれ・タイムの差を、図の左上に出します。2点の距離は、図の上で Shift を押しながらドラッグすると測れます"><input type="checkbox" id="curinfo"> カーソルの数</label>
           <label class="refpick" title="地図の上の各周の点（車）をどこに置くか。同じ場所：基準の周と同じ距離の所。同じ時間：そろえる所（グラフの見出しの「そろえる」）からの経過時間が同じ所で、遅い周の点は後ろに離れていきます">点 <select id="placesel">
         <option value="axis">横軸に合わせる</option><option value="space">同じ場所</option><option value="time">同じ時間</option></select></label>
           <span id="paintrange" class="refpick" hidden title="色の段の範囲。空ならその周の中の 2〜98%。数を入れると固定します（別の周へ移っても同じ色の意味にするため）">範囲
@@ -275,15 +276,15 @@
     <tr><td><kbd>F</kbd>・動画のダブルクリック</td><td>動画を1本だけ画面いっぱいに出す・戻す（見出しの ⛶ と同じ。保存は ⤓）</td></tr>
     <tr><th colspan="2">画面</th></tr>
     <tr><td><kbd>1</kbd>〜<kbd>4</kbd></td><td>配置のタブを切り替える（左から「全部」「動画とG」「動画とコース図」「グラフとコース図」）</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td>画面いっぱいの動画・大きくした枠・開いた ⚙ の窓・この一覧を閉じる。閉じるものが無ければ、測っている2点を消す</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>画面いっぱいの動画・大きくした枠・開いた ⚙ の窓・この一覧を閉じる。閉じるものが無ければ、なぞった範囲の表を消す</td></tr>
     <tr><td><kbd>?</kbd></td><td>この一覧</td></tr>
     <tr><th colspan="2">グラフ</th></tr>
     <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>カーソルの所を中心に拡大・縮小（見出しの <b>＋</b> <b>−</b> でも）</td></tr>
     <tr><td><kbd>0</kbd></td><td>全体に戻す（見出しの <b>全体</b> でも）</td></tr>
-    <tr><td><kbd>M</kbd></td><td>2点を測る：カーソルの所を始点に、もう一度で終点にして、差・最小・最大・平均を出す（見出しの <b>測る</b> でも。端はつかんで動かせる）</td></tr>
+    <tr><td><kbd>Shift</kbd>＋ドラッグ</td><td>なぞった範囲の、周どうしの速い・遅いと、最小・最大・平均を表で比べる（端はつかんで動かせる。拡大は表の <b>この範囲に寄る</b>）</td></tr>
     <tr><th colspan="2">グラフ・コース図の上</th></tr>
     <tr><td>ホイール</td><td>拡大・縮小</td></tr>
-    <tr><td>ドラッグ</td><td>動かす（グラフで <kbd>Shift</kbd>＋ドラッグは範囲に寄る、コース図で <kbd>Shift</kbd>＋ドラッグは2点の距離）</td></tr>
+    <tr><td>ドラッグ</td><td>動かす（コース図で <kbd>Shift</kbd>＋ドラッグは2点の距離）</td></tr>
     <tr><td>ダブルクリック</td><td>全体に戻す</td></tr>
   </table>
   <p class="note">字を打つ欄・選ぶ欄の上や、線・コース図・区間を直しているとき、コース図の「ずらす」で走行を選んでいるときは、これらのキーはそちらの操作になるか、効きません。</p>

@@ -167,7 +167,7 @@ function paintSwatches() {
   for (const tr of $('sessions').querySelectorAll('tr[data-key]')) {
     const k = tr.dataset.key, picked = state.picked.has(k), on = picked && state.colors.has(k);
     tr.firstChild.style.boxShadow = on ? `inset 3px 0 0 ${colorFor(k)}` : '';
-    tr.style.background = on ? `color-mix(in srgb, ${colorFor(k)} 18%, transparent)` : '';
+    tr.style.background = on ? `color-mix(in srgb, ${colorFor(k)} 18%, var(--panel))` : '';
     tr.classList.toggle('picked', picked);
     tr.classList.toggle('isbase', k === b);
     tr.classList.toggle('isfocus', k === f);
@@ -267,7 +267,8 @@ function lapTable(g, best, items) {
   const runCol = multi && !stintOn;
   const vals = state.lapView === 'val' ? lapValues(g.sessions, items) : null;
   const nsec = vals ? 0 : Math.max(0, ...items.map((it) => (it.x.sectors || []).length));
-  const head = el('tr', {}, el('th', {}, ''), el('th', { class: 'star', title: PICK_HELP }, '★'), el('th', {}, '周'));
+  const corner = el('th');           // 左上の角：スティントを全部たたむ・開く（Excel のアウトラインと同じ所）
+  const head = el('tr', {}, corner, el('th', { class: 'star', title: PICK_HELP }, '★'), el('th', {}, '周'));
   if (runCol) head.append(el('th', { class: 'run', title: '走り出した日時' }, '走行'));
   head.append(el('th', {}, 'タイム'), el('th', { title: 'ベスト（同じコースの開いている走行の中で、測位の抜けた周を除く）との差' }, '差'));
   for (let i = 0; i < nsec; i++) head.append(el('th', {}, 'S' + (i + 1)));
@@ -282,11 +283,18 @@ function lapTable(g, best, items) {
     : [{ st: null, items }];
   const fast = (a, b) => (!!a.x.gap - !!b.x.gap) || (a.x.time_s - b.x.time_s);    // 測位の抜けた周は後ろへ
   const multiDay = new Set(g.sessions.map((s) => jstDate(s.t0_utc).slice(0, 10))).size > 1;
+  const foldKey = (p) => `${p.st.id}:${p.st.laps[0].lap}`;
+  if (stintOn && parts.length > 1) {
+    const open = parts.some((p) => !state.stintFold.has(foldKey(p)));
+    const all = el('button', { type: 'button', class: 'treebox', title: open ? 'スティントを全部たたむ' : 'スティントを全部開く', 'aria-label': open ? 'スティントを全部たたむ' : 'スティントを全部開く' }, open ? '−' : '+');
+    all.onclick = () => { for (const p of parts) { if (open) state.stintFold.add(foldKey(p)); else state.stintFold.delete(foldKey(p)); } renderTable(); };
+    corner.append(all);
+  }
   const body = el('tbody');
   parts.forEach((p, k) => {
     const rows = state.lapSort === 'fast' ? p.items.slice().sort(fast) : p.items;
     if (p.st) {
-      const fold = `${p.st.id}:${p.st.laps[0].lap}`;
+      const fold = foldKey(p);
       const closed = state.stintFold.has(fold);
       body.append(stintHead(p, k + 1, ncol, closed, multiDay, () => {
         if (closed) state.stintFold.delete(fold); else state.stintFold.add(fold);
@@ -298,7 +306,7 @@ function lapTable(g, best, items) {
   });
   const br = bestRow(g, best, nsec, vals, runCol);
   if (br) body.append(br);
-  const wrap = el('div', { class: 'tablewrap' }, el('table', { class: 'laptable' }, el('thead', {}, head), body));
+  const wrap = el('div', { class: 'tablewrap' }, el('table', { class: 'laptable laplist' }, el('thead', {}, head), body));
   if (vals && vals.note) return el('div', {}, wrap, el('p', { class: 'note' }, vals.note));
   return wrap;
 }
@@ -313,7 +321,7 @@ function stintHead(p, n, ncol, closed, multiDay, toggle) {
   const span = laps.length > 1 ? `${laps[0].lap}〜${laps[laps.length - 1].lap}周（${laps.length}周）` : `${laps[0].lap}周（1周）`;
   // 中身は .sbox に入れる（表の幅を広げず、周の列の幅の中で折り返す）
   const box = el('div', { class: 'sbox' },
-    el('span', { class: 'fold' }, closed ? '▸' : '▾'), el('b', {}, `スティント${n}`), ' ',
+    el('span', { class: 'treebox' }, closed ? '+' : '−'), el('b', {}, `スティント${n}`), ' ',
     el('span', { class: 'swhen' }, multiDay ? when.slice(5).replace('-', '/') : when.slice(11)), '〜　', span);
   const td = el('td', { colspan: String(ncol) }, box);
   if (r.n) box.append('　ベスト ', el('b', {}, lapTime(r.best)));
@@ -1284,7 +1292,7 @@ async function renderPicked() {
   Chart.show($('plots'), j, { x, channels: state.channels.filter((n) => meta.has(n)).map((n) => meta.get(n)), color: colorFor, offset: $('offline').checked,
                               shift: x === 'time' && state.align === 'section' ? (lap, t) => Sync.xOf(lap, t) : null,
                               lapTime: (lap, v) => Sync.lapTime(lap, v, 'axis'),
-                              onMeasure: renderMeasure,
+                              onMeasure: measured,
                               onCursor: (v, kind) => { if (kind === 'pin') stopCursorPlay(); setCursors(v); VideoPane.cursor(v, kind); } }, true);
   GCircle.show(j);
   $('gEmpty').hidden = j.laps.some((l) => l.g);
@@ -2459,7 +2467,6 @@ $('lapsclear').onclick = pickClear;
 //   ?            キーの一覧
 //   [ ]          前の区間・次の区間へ（区間の表の行を押すのと同じ。SP-10-71）
 //   + - 0        グラフをカーソルの所を中心に拡大・縮小、全体に戻す（グラフが見えているときだけ。SP-10-71）
-//   M            2点を測る：カーソルの所を始点に、もう一度で終点に（グラフが見えているときだけ。Esc で消す。SP-10-72）
 //   F            上の動画を1本だけ画面いっぱいに・戻す（SP-10-62。1本だけのときは 1〜4 は効かない）
 // 字を打つ欄・選ぶ欄・仕切りの上、窓・一覧が開いているとき、線やコース図・区間を直しているとき（数字は道具・矢印は線）、
 // 地図の「ずらす」で走行を選んでいるとき（矢印で線を動かす）は効かない。動画のシークバーをつかんでいるときの ← → は動画の1秒（video.js）
@@ -2495,19 +2502,16 @@ function stepSection(dir) {
 const GRAPH_STEP = 1.5;           // ボタン・キーの1回で寄る倍率（地図の ＋ − と同じ）
 const lapsShown = () => !!(state.overlay && state.overlay.laps && state.overlay.laps.length);
 const graphShown = () => lapsShown() && VideoPane.soloIndex() === null && $('plots').getClientRects().length > 0;
-const GRAPH_BTNS = { gprev: () => stepSection(-1), gnext: () => stepSection(1), gzout: () => Chart.zoomBy(GRAPH_STEP), gzin: () => Chart.zoomBy(1 / GRAPH_STEP), gzfit: () => Chart.full(), gmeas: measureStep };
+const GRAPH_BTNS = { gprev: () => stepSection(-1), gnext: () => stepSection(1), gzout: () => Chart.zoomBy(GRAPH_STEP), gzin: () => Chart.zoomBy(1 / GRAPH_STEP), gzfit: () => Chart.full() };
 for (const [id, f] of Object.entries(GRAPH_BTNS)) {
   $(id).onclick = f;
   $(id).onmousedown = (e) => e.preventDefault();     // 押してもボタンに居残らない（続けて押す Space を動画の再生に。地図の ＋ − と同じ）
 }
-// ---------------------------------------------------------------- 2点のあいだを測る（SP-10-72）
-// カーソルの所を始点・終点にし（M か「測る」）、かかった秒・距離と、チャンネルごと・周ごとの差・最小・最大・平均をグラフの下に出す。
+// ---------------------------------------------------------------- なぞった範囲を周どうしで比べる（SP-10-72）
+// グラフを Shift＋ドラッグでなぞると、どちらの周が速かったかの文と、チャンネルごとの最小・最大・平均を周どうしで並べた表をグラフの下に出す。
 // 計算は web/graphcalc.js の between（AI の get_view と同じ数）。各周の時刻は画面のほかの所と同じ決まり（Sync.lapTime）
-function measureStep() {
-  const r = Chart.measureStep(), m = Chart.measure();
-  if (r === 'start') status(`始点 ${GraphCalc.axisX(m.a, state.x)}。終点にする所へカーソルを動かして、もう一度 M か「測る」（Esc でやめる）`, 'ok');
-  else if (r === 'end') status(`${GraphCalc.axisX(m.a, state.x)}〜${GraphCalc.axisX(m.b, state.x)} を測りました（端はつかんで動かせます。Esc で消す）`, 'ok');
-  else status(m && m.b === null ? '始点と同じ所です。カーソルを動かしてから、もう一度押してください' : '先に、グラフかコース図を押してカーソルを置いてください', 'ng');
+function measured(fresh) {
+  if (fresh) status('なぞった範囲を比べました（端はつかんで動かせます。Esc で表を消す）', 'ok');
   renderMeasure();
 }
 function measureClear() { Chart.measureClear(); status(''); renderMeasure(); }
@@ -2520,48 +2524,51 @@ function lapSpan(lap, a, b) {
   return ta === null || tb === null || !(tb > ta) ? null : [ta, tb];
 }
 function renderMeasure() {
-  const box = $('measure'), m = Chart.measure(), btn = $('gmeas');
-  btn.classList.toggle('on', !!m);
-  btn.setAttribute('aria-pressed', String(!!m));
-  box.hidden = !m || m.b === null || !lapsShown();
+  const box = $('measure'), m = Chart.measure();
+  box.hidden = !m || !lapsShown();
   if (box.hidden) { box.textContent = ''; return; }
-  const dist = state.x === 'dist', laps = state.overlay.laps.map((lap) => ({ lap, span: lapSpan(lap, m.a, m.b) }));
-  const ref = laps.find((x) => x.lap.ref), took = (x) => x.span[1] - x.span[0];
-  const name = (lap) => { const n = lap.key.slice(lap.key.lastIndexOf(':') + 1); return n === 'best' ? '理論' : `${n}周`; };
-  const dot = (lap) => el('i', { class: 'mdot', style: `background:${colorFor(lap.key)}` });
-  const head = el('div', { class: 'mhead' }, el('b', {}, `${GraphCalc.axisX(m.a, state.x)}〜${GraphCalc.axisX(m.b, state.x)}`),
-    el('span', {}, dist ? `距離 ${GraphCalc.axisX(m.b - m.a, 'dist')}` : `${(m.b - m.a).toFixed(1)} 秒`));
-  for (const x of laps) {
-    const s = !dist && x.span && x.lap.s ? x.span.map((t) => GraphCalc.at(x.lap.t, x.lap.s, t)) : null;     // 時間の横軸では、進んだ距離が周ごとに違う
-    head.append(el('span', { class: 'mlap', title: x.lap.label }, dot(x.lap), `${name(x.lap)} ${x.span ? took(x).toFixed(3) + ' 秒' : '—'}`,
-      s && s[0] !== null && s[1] !== null ? ` ${GraphCalc.axisX(s[1] - s[0], 'dist')}` : '',
-      !x.lap.ref && x.span && ref && ref.span ? el('span', { class: 'pdif', title: '基準の周との差（＋は遅い）' }, GraphCalc.signed(took(x) - took(ref), 3)) : ''));
-  }
-  const off = el('button', { type: 'button', class: 'pbtn', title: '測っている2点を消す（Esc でも）', 'aria-label': '測っている2点を消す' }, '×');
+  const dist = state.x === 'dist', num = GraphCalc.num;
+  const name = (lap) => { const n = lap.key.slice(lap.key.lastIndexOf(':') + 1); return n === 'best' ? '理論ベスト' : `${n}周`; };
+  const laps = state.overlay.laps.map((lap) => {
+    const span = lapSpan(lap, m.a, m.b), s = !dist && span && lap.s ? span.map((t) => GraphCalc.at(lap.t, lap.s, t)) : null;     // 時間の横軸では、進んだ距離が周ごとに違う
+    return { lap, span, name: name(lap), ref: !!lap.ref, took: span ? span[1] - span[0] : null, dist: s && s[0] !== null && s[1] !== null ? s[1] - s[0] : null };
+  });
+  const off = el('button', { type: 'button', class: 'pbtn', title: 'この表を消す（Esc でも）', 'aria-label': 'この表を消す' }, '×');
   off.onclick = measureClear;
-  head.append(el('span', { class: 'grow' }), off);
-  const th = (t, title) => el('th', title ? { title } : {}, t);
+  const near = el('button', { type: 'button', class: 'pbtn', title: 'グラフをこの範囲に拡大する（0 か「全体」で戻す）' }, 'この範囲に寄る');
+  near.onclick = () => Chart.zoom(m.a, m.b);
+  const head = el('div', { class: 'mhead' }, el('b', {}, GraphCalc.rangeText(state.x, m.b - m.a, laps)),
+    el('span', { class: 'note' }, `${GraphCalc.axisX(m.a, state.x)}〜${GraphCalc.axisX(m.b, state.x)}`), el('span', { class: 'grow' }), near, off);
   const body = el('tbody');
-  for (const c of Chart.channels()) {
+  // 1行：周ごとの値と、基準の周との差。vals：周ごとの値（無ければ null）、at：押すと動くカーソルの所（周ごと。無ければ null）
+  const row = (label, what, vals, dec, at) => {
+    const base = vals[laps.findIndex((x) => x.ref)] ?? null, tr = el('tr', label ? { class: 'mfirst' } : {}, el('td', {}, label), el('td', {}, what));
     laps.forEach((x, k) => {
-      const y = x.lap.channels[c.name], v = x.span && y ? GraphCalc.between(x.lap.t, y, x.span[0], x.span[1]) : null;
-      const go = (val, i, what) => {            // 押すと、その最小・最大の所へカーソルを動かす
-        const at = v ? Chart.xAt(x.lap, i) : null;
-        const td = el('td', at === null ? {} : { class: 'mgo', title: `この${what}の所へカーソルを動かす` }, v ? GraphCalc.num(val, c.dec) : '—');
-        if (at !== null) td.onclick = () => cursorTo(at);
-        return td;
-      };
-      body.append(el('tr', k === 0 ? { class: 'mfirst' } : {}, el('td', {}, k === 0 ? c.label : ''),
-        el('td', { title: x.lap.label }, dot(x.lap), name(x.lap)),
-        el('td', {}, v && v.from !== null && v.to !== null ? GraphCalc.signed(v.to - v.from, c.dec) : '—'),
-        go(v && v.min, v && v.iMin, '最小'), go(v && v.max, v && v.iMax, '最大'),
-        el('td', {}, v ? GraphCalc.num(v.mean, c.state ? 2 : c.dec) : '—')));
+      const v = vals[k], to = at ? at[k] : null;
+      const td = el('td', to === null ? {} : { class: 'mgo', title: `この${what}の所へカーソルを動かす` }, v === null ? '—' : num(v, dec));
+      if (to !== null) td.onclick = () => cursorTo(to);
+      tr.append(td);
+      if (!x.ref) tr.append(el('td', { class: 'mdif' }, v === null || base === null ? '' : GraphCalc.signed(v - base, dec)));
     });
+    body.append(tr);
+  };
+  if (dist) row('かかった時間（秒）', '', laps.map((x) => x.took), 3);
+  else row('進んだ距離（m）', '', laps.map((x) => x.dist), 0);
+  for (const c of Chart.channels()) {
+    const got = laps.map((x) => (x.span && x.lap.channels[c.name] ? GraphCalc.between(x.lap.t, x.lap.channels[c.name], x.span[0], x.span[1]) : null));
+    const at = (k) => got.map((v, i) => (v ? Chart.xAt(laps[i].lap, v[k]) : null));
+    row(c.label, '最小', got.map((v) => (v ? v.min : null)), c.dec, at('iMin'));
+    row('', '最大', got.map((v) => (v ? v.max : null)), c.dec, at('iMax'));
+    row('', '平均', got.map((v) => (v ? v.mean : null)), c.state ? 2 : c.dec);
   }
-  box.replaceChildren(head, el('table', { class: 'laptable mtable' }, el('thead', {}, el('tr', {}, th('チャンネル'), th('周'),
-    th('差', '終点の値 − 始点の値'), th('最小', '押すと、その所へカーソルを動かす'), th('最大', '押すと、その所へカーソルを動かす'), th('平均', '記録の点の平均'))), body));
+  const hr = el('tr', {}, el('th'), el('th'));
+  for (const x of laps) {
+    hr.append(el('th', { title: x.lap.label }, el('i', { class: 'mdot', style: `background:${colorFor(x.lap.key)}` }), x.name + (x.ref ? '（基準）' : '')));
+    if (!x.ref) hr.append(el('th', { class: 'mdif', title: `${x.name}の値 − 基準の周の値` }, laps.length > 2 ? '差' : '基準との差'));
+  }
+  box.replaceChildren(head, el('table', { class: 'laptable mtable' }, el('thead', {}, hr), body));
 }
-// Esc で測っている2点を消す。ほかに閉じるもの・やめるものがあるときは、そちらだけ（ほかの Esc が閉じる前に見るので、いちばん先に受ける）
+// Esc で、なぞった範囲の表を消す。ほかに閉じるもの・やめるものがあるときは、そちらだけ（ほかの Esc が閉じる前に見るので、いちばん先に受ける）
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !Chart.measure()) return;
   const t = e.target;
@@ -2574,7 +2581,7 @@ function renderGraphNav() {
   renderMeasure();
   const on = lapsShown(), L = on && mapLines(), sec = !!(L && L.splits && L.splits.length);
   $('gprev').disabled = $('gnext').disabled = !sec;
-  $('gzout').disabled = $('gzin').disabled = $('gzfit').disabled = $('gmeas').disabled = !on;
+  $('gzout').disabled = $('gzin').disabled = $('gzfit').disabled = !on;
 }
 // 選ぶ欄をマウスで変えたら、欄から外す（続けて押すキーが欄に取られないように）。キーで選んでいるときはそのまま
 let selByMouse = null;
@@ -2605,7 +2612,6 @@ document.addEventListener('keydown', (e) => {
     if (graphShown()) { e.preventDefault(); if (k === '0') Chart.full(); else Chart.zoomBy(k === '+' ? 1 / GRAPH_STEP : GRAPH_STEP); }
     return;
   }
-  if (k === 'm' || k === 'M') { if (graphShown()) { e.preventDefault(); measureStep(); } return; }
   if (/^[1-9]$/.test(k) && !e.shiftKey && VideoPane.soloIndex() === null) {
     const tab = document.querySelectorAll('#ltabs .ltab')[+k - 1];
     if (tab) { e.preventDefault(); tab.click(); }
