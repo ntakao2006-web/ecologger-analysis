@@ -77,6 +77,9 @@
       </div>
       <details class="chanpick"><summary>チャンネル</summary><div id="chanlist" class="chanlist"></div></details>
       <label class="refpick">基準 <select id="refsel"></select></label>
+      <span class="gnav" id="gnav">
+        <button id="gprev" type="button" title="前の区間へ（キー [ ）。区間の表の行を押すのと同じ" aria-label="前の区間">‹区</button><button id="gnext" type="button" title="次の区間へ（キー ] ）。区間の表の行を押すのと同じ" aria-label="次の区間">区›</button><button id="gzout" type="button" title="カーソルの所を中心に縮小（キー - ）" aria-label="縮小">−</button><button id="gzin" type="button" title="カーソルの所を中心に拡大（キー + ）" aria-label="拡大">＋</button><button id="gzfit" type="button" title="全体に戻す（キー 0 。グラフのダブルクリックと同じ）">全体</button><button id="gmeas" type="button" aria-pressed="false" title="2点のあいだの差・最小・最大・平均を測る（キー M ）。カーソルの所が始点、もう一度押すと終点。端はつかんで動かせる。Esc で消す">測る</button>
+      </span>
       <span class="grow"></span>
       <details class="pop" id="graphopts"><summary class="pbtn" title="グラフの設定（線のずれ・区間の頭で差を0に・そろえる）" aria-label="グラフの設定">⚙</summary>
         <div class="popmenu">
@@ -84,7 +87,7 @@
           <label class="refpick" title="基準の周との差のグラフを、区間ごとにその頭で0から描きます。1つのコーナーの中で得・損がどう増えるかを見るため（区間の線があるときだけ）"><input type="checkbox" id="zerosec" disabled> 区間の頭で差を0に</label>
           <label class="refpick" title="時間の横軸と、地図の「同じ時間」の置き方で、各周の時刻をどこでそろえるか。区間の頭なら、区間の線を越えた時刻を基準の周とそろえ、そこからの経過時間で並べます（区間の線があるときだけ）">そろえる <select id="alignsel">
         <option value="lap">周の頭</option><option value="section">区間の頭</option></select></label>
-          <p class="note" title="拡大しているときは、差の段の見出しに、見ている範囲の頭から終わりまでのタイムの差を周ごとに出します">ホイールで拡大・ドラッグで移動・Shift＋ドラッグで範囲に寄る・ダブルクリックで全体</p>
+          <p class="note" title="値の右の小さな数は、基準の周との差です（周が多くて入りきらないときは出しません）。拡大しているときは、差の段の見出しの2行目に、見ている範囲の頭から終わりまでのタイムの差を周ごとに出します（＋は基準の周より遅れた。区間の頭で0にしていても、0にしない差で）">ホイールで拡大・ドラッグで移動・Shift＋ドラッグで範囲に寄る・ダブルクリックで全体</p>
         </div>
       </details>
       <button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button>
@@ -92,6 +95,7 @@
     <div id="legend" class="legend"></div>
     <p id="graphEmpty" class="empty">周の表の行を押すと、その周をここに出します。続けて別の行を押すと、はじめの周を基準（★）に、押した周を重ねてタイムの差も出します（↑ ↓ で比べる周を上下の周へ送れます）。3周以上を重ねるときは Ctrl を押しながら押します（8周まで）。★か右クリックで基準を替えます。</p>
     <div id="plots" class="plots"></div>
+    <div id="measure" class="measure" hidden></div>
   </section>
   <section class="pane video" data-pane="video">
     <div class="gbar phead">
@@ -266,18 +270,23 @@
     <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>カーソルを送る（距離なら 5 m、時間なら 0.2 秒）</td></tr>
     <tr><td><kbd>Shift</kbd>＋<kbd>←</kbd> <kbd>→</kbd></td><td>大きく送る（距離なら 50 m、時間なら 2 秒）</td></tr>
     <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>基準の周の頭・終わりへ</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>前の区間・次の区間へ（区間の表の行を押すのと同じ。グラフの見出しの <b>‹区</b> <b>区›</b> でも）</td></tr>
     <tr><td><kbd>Space</kbd></td><td>動画を再生・止める</td></tr>
     <tr><td><kbd>F</kbd>・動画のダブルクリック</td><td>動画を1本だけ画面いっぱいに出す・戻す（見出しの ⛶ と同じ。保存は ⤓）</td></tr>
     <tr><th colspan="2">画面</th></tr>
     <tr><td><kbd>1</kbd>〜<kbd>4</kbd></td><td>配置のタブを切り替える（左から「全部」「動画とG」「動画とコース図」「グラフとコース図」）</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td>画面いっぱいの動画・大きくした枠・開いた ⚙ の窓・この一覧を閉じる</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>画面いっぱいの動画・大きくした枠・開いた ⚙ の窓・この一覧を閉じる。閉じるものが無ければ、測っている2点を消す</td></tr>
     <tr><td><kbd>?</kbd></td><td>この一覧</td></tr>
+    <tr><th colspan="2">グラフ</th></tr>
+    <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>カーソルの所を中心に拡大・縮小（見出しの <b>＋</b> <b>−</b> でも）</td></tr>
+    <tr><td><kbd>0</kbd></td><td>全体に戻す（見出しの <b>全体</b> でも）</td></tr>
+    <tr><td><kbd>M</kbd></td><td>2点を測る：カーソルの所を始点に、もう一度で終点にして、差・最小・最大・平均を出す（見出しの <b>測る</b> でも。端はつかんで動かせる）</td></tr>
     <tr><th colspan="2">グラフ・コース図の上</th></tr>
     <tr><td>ホイール</td><td>拡大・縮小</td></tr>
     <tr><td>ドラッグ</td><td>動かす（グラフで <kbd>Shift</kbd>＋ドラッグは範囲に寄る、コース図で <kbd>Shift</kbd>＋ドラッグは2点の距離）</td></tr>
     <tr><td>ダブルクリック</td><td>全体に戻す</td></tr>
   </table>
-  <p class="note">字を打つ欄・選ぶ欄の上や、線・コース図・区間を直しているとき、コース図の「ずらす」で走行を選んでいるときは、矢印と数字のキーはそちらの操作になります。</p>
+  <p class="note">字を打つ欄・選ぶ欄の上や、線・コース図・区間を直しているとき、コース図の「ずらす」で走行を選んでいるときは、これらのキーはそちらの操作になるか、効きません。</p>
   <div class="row end"><span class="grow"></span><button id="keysclose" type="button" class="primary">閉じる</button></div>
 </dialog>
 <dialog id="vsavedlg" class="calcdlg" aria-labelledby="vsavetitle">
@@ -313,6 +322,7 @@
 <script src="summary.js"></script>
 <script src="lappick.js"></script>
 <script src="wheelzoom.js"></script>
+<script src="graphcalc.js"></script>
 <script src="chart.js"></script>
 <script src="map.js"></script>
 <script src="outedit.js"></script>
