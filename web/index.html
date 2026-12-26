@@ -84,7 +84,7 @@
           <label class="refpick" title="基準の周との差のグラフを、区間ごとにその頭で0から描きます。1つのコーナーの中で得・損がどう増えるかを見るため（区間の線があるときだけ）"><input type="checkbox" id="zerosec" disabled> 区間の頭で差を0に</label>
           <label class="refpick" title="時間の横軸と、地図の「同じ時間」の置き方で、各周の時刻をどこでそろえるか。区間の頭なら、区間の線を越えた時刻を基準の周とそろえ、そこからの経過時間で並べます（区間の線があるときだけ）">そろえる <select id="alignsel">
         <option value="lap">周の頭</option><option value="section">区間の頭</option></select></label>
-          <p class="note" title="拡大しているときは、差の段の見出しに、見ている範囲の頭から終わりまでのタイムの差を周ごとに出します">ホイールで拡大・ドラッグで移動・Shift＋ドラッグで範囲に寄る・ダブルクリックで全体</p>
+          <p class="note" title="値の右の小さな数は、基準の周との差です（周が多くて入りきらないときは出しません）。拡大しているときは、差の段の見出しの2行目に、見ている範囲の頭から終わりまでのタイムの差を周ごとに出します（＋は基準の周より遅れた。区間の頭で0にしていても、0にしない差で）">ホイールで拡大・ドラッグで移動・Shift＋ドラッグで範囲に寄る・ダブルクリックで全体</p>
         </div>
       </details>
       <button class="pbtn" data-max type="button" title="この枠を大きくする（もう一度押すか Esc で戻す）。見出しのダブルクリックでも同じ">⤢</button>
@@ -313,6 +313,7 @@
 <script src="summary.js"></script>
 <script src="lappick.js"></script>
 <script src="wheelzoom.js"></script>
+<script src="graphcalc.js"></script>
 <script src="chart.js"></script>
 <script src="map.js"></script>
 <script src="outedit.js"></script>
