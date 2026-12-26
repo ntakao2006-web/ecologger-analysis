@@ -646,10 +646,10 @@ const CourseMap = (() => {
     const d = xa[hi] - xa[lo];
     return d > 0 ? a + (b - a) * (x - xa[lo]) / d : a;
   }
-  // カーソルの所の数（SP-10-15）：基準の周の車の横に、周ごとの速さ・横のずれ・タイムの差
-  function drawCursorInfo(g, w, h) {
-    const key = curKey(), ref = refLap(), p = carAt(ref);
-    if (!p) return;
+  // カーソルの所の数（SP-10-15）：周ごとの速さ・横のずれ・タイムの差。線と車を隠さないよう、図の左上の隅に出す（SP-10-73）→ 箱の下の端
+  function drawCursorInfo(g) {
+    const key = curKey();
+    if (!carAt(refLap())) return 0;
     const rows = [];
     for (const lap of data.laps) {
       if (!lap.track || !carAt(lap)) continue;
@@ -662,15 +662,11 @@ const CourseMap = (() => {
       }
       rows.push({ lap, parts });
     }
-    if (!rows.length) return;
+    if (!rows.length) return 0;
     g.font = '12px "Yu Gothic UI", "Segoe UI", sans-serif';
     const cols = [0, 1, 2, 3].map((c) => Math.max(0, ...rows.map((r) => (r.parts[c] ? g.measureText(r.parts[c]).width : 0))));
     const gapX = 10, bw = 22 + cols.reduce((a, b) => a + b, 0) + gapX * 3 + 8, bh = rows.length * 17 + 8;
-    const [px, py] = P(p[0], p[1], w, h);
-    let bx = px + 18, by = py + 14;
-    if (bx + bw > w - 4) bx = px - 18 - bw;
-    if (by + bh > h - 4) by = py - 14 - bh;
-    bx = Math.max(4, bx); by = Math.max(4, by);
+    const bx = 6, by = 6;
     g.fillStyle = css('--panel'); g.globalAlpha = 0.92; g.fillRect(bx, by, bw, bh); g.globalAlpha = 1;
     g.strokeStyle = css('--line'); g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     g.textBaseline = 'top';
@@ -685,6 +681,7 @@ const CourseMap = (() => {
       });
     });
     g.textAlign = 'left';
+    return by + bh;
   }
   // 物差し（SP-10-15）：Shift を押しながら引いた2点の距離
   function drawRuler(g, w, h) {
@@ -812,7 +809,7 @@ const CourseMap = (() => {
     drawBoards(g, w, h);
     if (editor && editor.active()) editor.overlay(g, (x, y) => P(x, y, w, h), scale(w, h), dark);
     drawLegend(g, w, h, photo);
-    if (cursor !== null && p.curinfo && !(editor && editor.active())) drawCursorInfo(g, w, h);
+    const infoB = cursor !== null && p.curinfo && !(editor && editor.active()) ? drawCursorInfo(g) : 0;
     if (hover && !(editor && editor.active())) drawHover(g, w, h);
     if (ruler) drawRuler(g, w, h);
     // 縮尺
@@ -833,7 +830,7 @@ const CourseMap = (() => {
     const note = (photo && photoNote) || outlineNote;
     if (note) {
       g.textAlign = 'center'; g.textBaseline = 'top'; g.font = '12px "Yu Gothic UI", sans-serif';
-      g.fillStyle = photo ? '#fde68a' : css('--muted'); g.fillText(note, w / 2, 8);
+      g.fillStyle = photo ? '#fde68a' : css('--muted'); g.fillText(note, w / 2, infoB + 8);      // 左上の数の箱と重ねない
     }
     drawGesture(g);                  // いちばん上に
   }

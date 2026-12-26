@@ -11,10 +11,11 @@ const Chart = (() => {
   let marks = [];             // 区間の線の位置 [{x, label, sel}]（SP-10-37）
   let zero = false;           // 区間の頭で差を0にする（SP-10-38）
   let sel = null;             // Shift を押しながら引いている範囲 [始め, いま]
-  let meas = null;            // 測っている2点 {a, b}（横軸の値。b が null なら終点を待っている。SP-10-72）
+  let meas = null;            // 測っている2点 {a, b}（横軸の値。Shift＋ドラッグでなぞった範囲の両端。SP-10-72）
   const GRAB = 5;             // 測っている端をつかめる近さ（px）
 
-  window.addEventListener('mouseup', () => { drag = null; });
+  let late = false;           // つかんでいる間に枠の大きさが変わった（段を作り直すと、つかんでいる canvas が消えるので、離してから作り直す）
+  window.addEventListener('mouseup', () => { drag = null; if (late) { late = false; if (data && root) { layout(); draw(); } } });
 
   function css(name) { return getComputedStyle(document.body).getPropertyValue(name).trim(); }
 
@@ -243,12 +244,14 @@ const Chart = (() => {
     if (sel) {                    // Shift を押しながら引いている範囲
       const a = px(Math.min(sel[0], sel[1]), w), b = px(Math.max(sel[0], sel[1]), w);
       g.fillStyle = css('--accent'); g.globalAlpha = 0.15; g.fillRect(a, top, b - a, h - top - PAD_B); g.globalAlpha = 1;
+      g.strokeStyle = css('--accent'); g.lineWidth = 1;
+      for (const x of [a, b]) { const at = Math.round(x) + 0.5; g.beginPath(); g.moveTo(at, top); g.lineTo(at, h - PAD_B); g.stroke(); }
     }
-    if (meas) {                   // 測っている2点のあいだ（終点を待っているあいだは、始点からカーソルまで）
-      const b = meas.b ?? cursorX ?? meas.a, X = [px(meas.a, w), px(b, w)];
+    if (meas) {                   // 測っている2点のあいだ
+      const X = [px(meas.a, w), px(meas.b, w)];
       g.fillStyle = css('--accent'); g.globalAlpha = 0.1; g.fillRect(Math.min(...X), top, Math.abs(X[1] - X[0]), h - top - PAD_B); g.globalAlpha = 1;
       g.strokeStyle = css('--accent'); g.lineWidth = 1;
-      for (const x of meas.b === null ? X.slice(0, 1) : X) {
+      for (const x of X) {
         const at = Math.round(x) + 0.5;
         g.beginPath(); g.moveTo(at, top); g.lineTo(at, h - PAD_B); g.stroke();
         g.fillRect(at - 2.5, top, 5, 9);       // つかむ所
@@ -353,7 +356,12 @@ const Chart = (() => {
     // 字は枠からはみ出さない所へ寄せる
     const place = (v, t) => { const half = g.measureText(t).width / 2; return [Math.min(w - half - 1, Math.max(half + 1, px(v, w))), half]; };
     let cur = null;
-    if (cursorX !== null && cursorX >= view[0] && cursorX <= view[1]) {
+    const held = sel || (drag && drag.edge && drag.moved ? [meas.a, meas.b] : null);
+    if (held) {                   // なぞっている・端を動かしている間は、離すとどこからどこまでになるかを出す
+      const [a, b] = held.slice().sort((p, q) => p - q);
+      const t = `${GraphCalc.axisX(a, opts.x)}〜${GraphCalc.axisX(b, opts.x)}（${opts.x === 'dist' ? GraphCalc.axisX(b - a, 'dist') : `${(b - a).toFixed(1)} 秒`}）`;
+      cur = { t, at: place((a + b) / 2, t) };
+    } else if (cursorX !== null && cursorX >= view[0] && cursorX <= view[1]) {
       const t = GraphCalc.axisX(cursorX, opts.x);
       cur = { t, at: place(cursorX, t) };
     }
@@ -370,15 +378,26 @@ const Chart = (() => {
 
   // 測っている端のうち、画面の横の位置 X がつかめるもの（'a'・'b'・無ければ null）。近い方
   function edgeAt(X, w) {
-    if (!meas || meas.b === null) return null;
+    if (!meas) return null;
     const d = (k) => Math.abs(px(meas[k], w) - X), k = d('a') < d('b') ? 'a' : 'b';
     return d(k) <= GRAB ? k : null;
   }
 
   function bind(cv) {
+    // 範囲をなぞる・端を動かすあいだは、枠や段の外へ出ても続ける（段は1つずつ別の canvas なので、つかんでおかないと、はみ出したところで取り消される）
+    cv.addEventListener('pointerdown', (e) => {
+      const r = cv.getBoundingClientRect();
+      if (e.button === 0 && (e.shiftKey || edgeAt(e.clientX - r.left, r.width))) cv.setPointerCapture(e.pointerId);
+    });
     cv.addEventListener('mousemove', (e) => {
       const r = cv.getBoundingClientRect(), x = xval(e.clientX - r.left, r.width);
-      if (drag && drag.sel) { sel = [drag.x0, x]; draw(); return; }
+      if (drag && drag.sel) {           // なぞっている端に、カーソルの線（動画・コース図も）が付いていく
+        cursorX = Math.min(view[1], Math.max(view[0], x));
+        sel = [drag.x0, cursorX];
+        draw();
+        if (opts.onCursor) opts.onCursor(cursorX, 'hover');
+        return;
+      }
       if (drag && drag.edge) {          // 測っている端を動かす。カーソルも端に付いていく
         if (!drag.moved && Math.abs(e.clientX - drag.px) < 3) return;
         const [lo, hi] = fullRange();
@@ -402,13 +421,17 @@ const Chart = (() => {
     cv.addEventListener('mouseleave', () => { drag = null; sel = null; cursorX = pinned; draw(); if (opts.onCursor) opts.onCursor(cursorX, 'leave'); });
     cv.addEventListener('mousedown', (e) => {
       const r = cv.getBoundingClientRect();
-      drag = { px: e.clientX, view: view.slice(), sel: e.shiftKey, edge: e.shiftKey ? null : edgeAt(e.clientX - r.left, r.width), x0: xval(e.clientX - r.left, r.width) };
+      drag = { px: e.clientX, view: view.slice(), sel: e.shiftKey, edge: e.shiftKey ? null : edgeAt(e.clientX - r.left, r.width), x0: Math.min(view[1], Math.max(view[0], xval(e.clientX - r.left, r.width))) };
       e.preventDefault();
     });
-    cv.addEventListener('mouseup', (e) => {     // 動かさずに離したら、その所にカーソルを留める。Shift で引いたらその範囲に寄る
+    cv.addEventListener('mouseup', (e) => {     // 動かさずに離したら、その所にカーソルを留める。Shift で引いたら、その範囲を測る（SP-10-72。寄せない：離したとたんに枠いっぱいに広がると、選んだ所が変わったように見える）
       if (drag && drag.sel && sel && Math.abs(e.clientX - drag.px) >= 3) {
-        const a = Math.min(sel[0], sel[1]), b = Math.max(sel[0], sel[1]);
-        drag = null; sel = null; setView(a, b);
+        const [lo, hi] = fullRange(), [a, b] = sel.map((v) => Math.min(hi, Math.max(lo, v))).sort((p, q) => p - q);
+        drag = null; sel = null;
+        if (!(b > a)) { draw(); return; }
+        meas = { a, b };
+        draw();
+        if (opts.onMeasure) opts.onMeasure(true);
         return;
       }
       sel = null;
@@ -438,18 +461,18 @@ const Chart = (() => {
 
   return {
     // data：/api/overlay の返事。o：{x: 'dist'|'time', channels: [{name,label,unit,kind}], color(key), onCursor(x, 'hover'|'leave'|'pin'), offset 線のずれの段を出すか,
-    //   onMeasure() 測っている端を動かした, shift(lap, t) 時間の横軸でずらして描く時刻（無ければ周の頭からの秒のまま）, lapTime(lap, x) カーソルのときのその周の時刻}
+    //   onMeasure(新しくなぞったか) 測る範囲が変わった, shift(lap, t) 時間の横軸でずらして描く時刻（無ければ周の頭からの秒のまま）, lapTime(lap, x) カーソルのときのその周の時刻}
     show(el, d, o, keepView) {
       root = el; data = d; opts = o;
       buildPanels(); layout();
       const full = fullRange();
       view = keepView && view && viewX === o.x && view[1] <= full[1] * 1.001 ? view : full;
       if (viewX !== o.x) cursorX = pinned = meas = null;
-      if (meas && Math.max(meas.a, meas.b ?? 0) > full[1]) meas = null;      // 短いコースの周に替わった
+      if (meas && Math.max(meas.a, meas.b) > full[1]) meas = null;      // 短いコースの周に替わった
       viewX = o.x;
       draw();
     },
-    redraw() { if (data && root) { layout(); draw(); } },
+    redraw() { if (!data || !root) return; if (drag) { late = true; draw(); return; } layout(); draw(); },
     // 外（コース図）からカーソルを留める。見えている範囲の外なら、そこが真ん中に来るように動かす
     pin(x) {
       if (!data) return;
@@ -484,19 +507,8 @@ const Chart = (() => {
     },
     // 全体に戻す（ダブルクリックと同じ）
     full() { if (data) { view = fullRange(); draw(); } },
-    // 測る（SP-10-72）：カーソルの所を始点にし、もう一度で終点にする。2点が決まっていれば、新しい始点から測り直す
-    // → 'start'・'end'。カーソルが無い・始点と同じ所なら null
-    measureStep() {
-      if (!data || cursorX === null) return null;
-      if (meas && meas.b === null) {
-        if (meas.a === cursorX) return null;
-        meas.b = cursorX;
-      } else meas = { a: cursorX, b: null };
-      draw();
-      return meas.b === null ? 'start' : 'end';
-    },
-    // 測っている2点 {a, b}（小さい方が a。終点を待っているあいだは b が null）。測っていなければ null
-    measure() { return !data || !meas ? null : meas.b === null ? { a: meas.a, b: null } : { a: Math.min(meas.a, meas.b), b: Math.max(meas.a, meas.b) }; },
+    // 測っている範囲 {a, b}（小さい方が a。SP-10-72）。測っていなければ null
+    measure() { return !data || !meas ? null : { a: Math.min(meas.a, meas.b), b: Math.max(meas.a, meas.b) }; },
     measureClear() { meas = null; if (data && root) draw(); },
     // 周の i 番目の点の横軸の値（分からなければ null）
     xAt(lap, i) { const a = data && xs(lap); return a ? a[i] ?? null : null; },

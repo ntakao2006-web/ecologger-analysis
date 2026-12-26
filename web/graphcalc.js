@@ -59,9 +59,9 @@ const GraphCalc = (() => {
     return known[Math.min(known.length - 1, Math.max(0, at + dir))];
   }
 
-  // 周の頭からの秒 a〜b のあいだの、値の最小・最大・平均と、両端の値（SP-10-72）。AI の get_view（ecoanalysis/ai.py の view）と同じ決まり：
+  // 周の頭からの秒 a〜b のあいだの、値の最小・最大・平均（SP-10-72）。AI の get_view（ecoanalysis/ai.py の view）と同じ決まり：
   // a 以上 b 以下の点だけを使い、平均は点の平均。t：点の時刻（増える一方）、y：値（空欄は null）
-  // → {min, max, mean, iMin, iMax（点の番号）, from, to（両端の値。前後の点から補う）}。点が無ければ null
+  // → {min, max, mean, iMin, iMax（点の番号）}。点が無ければ null
   function between(t, y, a, b) {
     let min = Infinity, max = -Infinity, sum = 0, n = 0, iMin = -1, iMax = -1;
     for (let i = 0; i < t.length; i++) {
@@ -70,7 +70,7 @@ const GraphCalc = (() => {
       if (y[i] < min) { min = y[i]; iMin = i; }
       if (y[i] > max) { max = y[i]; iMax = i; }
     }
-    return n ? { min, max, mean: sum / n, iMin, iMax, from: at(t, y, a), to: at(t, y, b) } : null;
+    return n ? { min, max, mean: sum / n, iMin, iMax } : null;
   }
   // t の上で y を x に補って読む（空欄は飛ばす。範囲の外は null）
   function at(t, y, x) {
@@ -83,7 +83,23 @@ const GraphCalc = (() => {
     return null;
   }
 
-  return { decimals, num, signed, axisX, fitColumns, sectionStep, between, at };
+  // なぞった範囲で、基準の周より速かったか・遅かったかを文にする（SP-10-72）。axis：横軸、width：範囲の幅、
+  // laps：[{name, ref, took かかった秒, dist 進んだ m}]（分からなければ null）。比べる周が無ければ、かかった秒（時間の横軸では進んだ距離）だけ
+  function rangeText(axis, width, laps) {
+    const byDist = axis === 'dist', key = byDist ? 'took' : 'dist', ok = (l) => l && l[key] !== null && l[key] !== undefined;
+    const head = `この${byDist ? axisX(width, 'dist') : `${width.toFixed(1)} 秒`}`, ref = laps.find((l) => l.ref), rest = laps.filter((l) => !l.ref && ok(l));
+    if (!ok(ref)) return `${head}：基準の周の値がありません`;
+    if (!rest.length) return byDist ? `${head}に ${ref.took.toFixed(3)} 秒かかった（${ref.name}）` : `${head}で ${axisX(ref.dist, 'dist')} 進んだ（${ref.name}）`;
+    const one = (l) => {
+      const d = l[key] - ref[key], t = byDist ? Math.abs(d).toFixed(3) : axisX(Math.abs(d), 'dist');
+      if (Number(byDist ? t : Math.abs(d).toFixed(0)) === 0) return '同じ';
+      return byDist ? `${t} 秒${d > 0 ? '遅い' : '速い'}` : `${t} ${d > 0 ? '長く' : '短く'}進んだ`;
+    };
+    if (rest.length === 1) return `${head}で、${rest[0].name}は${ref.name}より ${one(rest[0])}`.replace('より 同じ', 'と同じ');
+    return `${head}で、${ref.name}とくらべて：${rest.map((l) => `${l.name}は ${one(l)}`).join('、')}`;
+  }
+
+  return { rangeText, decimals, num, signed, axisX, fitColumns, sectionStep, between, at };
 })();
 
 if (typeof module !== 'undefined') module.exports = GraphCalc;

@@ -4,7 +4,7 @@
 // - 仕切りをドラッグすると両隣の大きさが変わる。細く寄せきるとその枠を畳み（細い帯が残る）、帯を押すと開く。ダブルクリックで両隣を同じ大きさに
 // - 枠の見出しをドラッグして、ほかの枠の上下左右の端へ落とすとそこへ動く。真ん中へ落とすと入れ替わる。並びの外周へ落とすと、その辺いっぱいの枠になる
 // - 枠の × でこのタブから外し、上の「枠を足す」で戻す。⤢（または見出しのダブルクリック）で、その枠だけを大きく出す。もう一度押すか Esc で戻る
-// - 周の一覧の帯は、どのタブでも同じ。◂ で閉じると左端の細い帯だけになり、押すと開く。右の縁をドラッグで幅、ダブルクリックで表がちょうど収まる幅
+// - 周の一覧の帯は、どのタブでも同じ。見出しの右上の «で閉じると左端の細い帯だけになり、押すと開く。縁をドラッグで幅、ダブルクリックで表がちょうど収まる幅
 // - 覚えはこの画面の localStorage（次に開いたときも同じ）
 // - 動画の枠が横長なら、2本を左右に並べる（大きく出せるほうを選ぶ）
 const Layout = (() => {
@@ -20,7 +20,7 @@ const Layout = (() => {
     { id: 'graphmap', name: 'グラフとコース図', tree: { d: 'row', k: ['graph', 'map'], s: [0.6, 0.4] }, closed: [] },
   ];
   const GUT = 8, FOLDED = 30, FOLD_AT = 70, MIN_PANE = 150, EDGE = 22, KEY = 'layout3', OLD_KEY = 'layout2';
-  const DRAWER_W = 360, DRAWER_MIN = 200, STRIP = 22;
+  const DRAWER_W = 360, DRAWER_MIN = 220, STRIP = 22;
   const clone = (o) => JSON.parse(JSON.stringify(o));
   let st = { tabs: clone(TABS), cur: 'all', drawer: { open: true, w: DRAWER_W } };
   let max = null;
@@ -464,8 +464,9 @@ const Layout = (() => {
       title: 'ドラッグで周の一覧の幅を変える（細く寄せきると閉じる）。ダブルクリックで表がちょうど収まる幅に' });
     drawer.handle.setAttribute('role', 'separator'); drawer.handle.setAttribute('aria-orientation', 'vertical');
     bindDrawer(drawer.handle);
-    strip = Object.assign(document.createElement('button'), { type: 'button', className: 'lapstrip', textContent: '周の一覧 ▸',
-      title: '周の一覧を開く（周を選んだら ◂ で閉じて、解析に場所を使えます）' });
+    document.getElementById('lapsfold').onclick = () => setDrawer(false);
+    strip = Object.assign(document.createElement('button'), { type: 'button', className: 'lapstrip', title: '周の一覧を開く' });
+    strip.append(Object.assign(document.createElement('span'), { className: 'chev', textContent: '»' }), '周の一覧を開く');
     strip.onclick = () => setDrawer(true);
     holder = document.createElement('div');
     holder.className = 'holder';
@@ -474,7 +475,6 @@ const Layout = (() => {
     document.body.append(zone, ghost);
     load();
     render();
-    document.getElementById('lapsfold').onclick = () => setDrawer(false);
     for (const b of document.querySelectorAll('.pbtn[data-max]')) b.onclick = () => toggleMax(b.closest('.pane').dataset.pane);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && max && !document.querySelector('dialog[open]')) setMax(null);

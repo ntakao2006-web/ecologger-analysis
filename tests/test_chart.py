@@ -157,34 +157,50 @@ class MeasureTest(ChartCase):
     DRAG = '''
 const X = (T, v) => { const [a, b] = T.Chart.range(); return 52 + (v - a) / (b - a) * (508 - 62); };
 const ev = (T, name, x, o) => T.root.querySelectorAll('canvas')[1].on[name](Object.assign({ clientX: x, preventDefault() {}, shiftKey: false }, o));
-const mark = (T, a, b) => { T.Chart.pin(a); T.Chart.measureStep(); T.Chart.pin(b); return T.Chart.measureStep(); };
+const drag = (T, a, b, o) => { ev(T, "mousedown", a, o); ev(T, "mousemove", b); ev(T, "mouseup", b); ev(T, "mouseleave", 0); };
+const mark = (T, a, b) => drag(T, X(T, a), X(T, b), { shiftKey: true });
 '''
 
-    def test_steps(self):
-        o = self.run_js(self.DRAG + 'const T = open(3, 508), C = T.Chart; out.a = [C.measureStep(), C.measure()]; C.pin(900);'
-                        'out.b = [C.measureStep(), C.measure(), C.measureStep()]; C.pin(400); out.c = [C.measureStep(), C.measure()];'
-                        'C.pin(100); out.d = [C.measureStep(), C.measure()]; C.measureClear(); out.e = C.measure(); mark(T, 1, 2); C.clear(); out.f = C.measure();')
-        self.assertEqual(o['a'], [None, None])                                          # カーソルが無い
-        self.assertEqual(o['b'], ['start', {'a': 900, 'b': None}, None])                # 同じ所は終点にしない
-        self.assertEqual(o['c'], ['end', {'a': 400, 'b': 900}])                         # 逆に決めても、小さい方が始め
-        self.assertEqual(o['d'], ['start', {'a': 100, 'b': None}])                      # 3回目は測り直し
-        self.assertEqual((o['e'], o['f']), (None, None))
+    def test_trace(self):
+        """Shift＋ドラッグでなぞると、なぞった所だけを測り、見えている範囲は変えない。なぞり直すと入れ替わる。周の外へはみ出したら端で止める"""
+        o = self.run_js(self.DRAG + 'const n = []; const T = open(3, 508, { onMeasure: (f) => n.push(!!f) }), C = T.Chart; out.none = C.measure(); mark(T, 900, 400);'
+                        'out.a = [C.measure(), C.range()]; mark(T, 500, 600); out.b = C.measure(); C.full(); out.full = [C.range(), C.measure()];'
+                        'drag(T, X(T, 700), 5000, { shiftKey: true }); out.over = C.measure(); drag(T, 100, 101, { shiftKey: true }); out.click = C.measure();'
+                        'C.measureClear(); out.clear = C.measure(); mark(T, 400, 900); C.clear(); out.gone = C.measure(); out.n = n;')
+        near = lambda m, a, b: (self.assertAlmostEqual(m['a'], a, places=6), self.assertAlmostEqual(m['b'], b, places=6))
+        self.assertIsNone(o['none'])
+        near(o['a'][0], 400, 900)
+        self.assertEqual(o['a'][1], o['full'][0])
+        near(o['b'], 500, 600)
+        near(o['full'][1], 500, 600)                    # 全体に戻しても、表は残る
+        near(o['over'], 700, o['full'][0][1])
+        self.assertEqual(o['click'], o['over'])         # 引かずに押しただけでは変えない
+        self.assertEqual((o['clear'], o['gone'], o['n']), (None, None, [True] * 4))
+
+    def test_cursor_follows_while_tracing(self):
+        """なぞっている間、カーソルが端に付いて動き、離すとどうなるかが横軸に出る。途中で枠の大きさが変わっても、つかんだまま続けられる"""
+        o = self.run_js(self.DRAG + 'const at = []; const T = open(3, 508, { onCursor: (v, k) => at.push([v, k]) }), C = T.Chart; const s = { shiftKey: true };'
+                        'const cv = T.root.querySelectorAll("canvas")[1]; ev(T, "mousedown", X(T, 400), s); ev(T, "mousemove", X(T, 600)); out.a = [C.cursor(), at.slice(-1)[0], T.axis().map((v) => v.t)];'
+                        'C.redraw(); out.same = T.root.querySelectorAll("canvas")[1] === cv; ev(T, "mousemove", X(T, 900)); out.b = C.cursor(); ev(T, "mouseup", X(T, 900)); out.m = C.measure();')
+        self.assertAlmostEqual(o['a'][0], 600, places=6)
+        self.assertEqual(o['a'][1], [o['a'][0], 'hover'])
+        self.assertIn('400 m〜600 m（200 m）', o['a'][2])
+        self.assertTrue(o['same'])
+        self.assertAlmostEqual(o['b'], 900, places=6)
+        self.assertAlmostEqual(o['m']['a'], 400, places=6)
+        self.assertAlmostEqual(o['m']['b'], 900, places=6)
 
     def test_drag_edge(self):
-        """端をつかむと端だけが動く。端の外のドラッグと、Shift＋ドラッグ（端の上からでも）は今までどおり"""
+        """端をつかむと端だけが動く。端の外のドラッグは今までどおり図を動かす"""
         o = self.run_js(self.DRAG + 'const T = open(3, 508), C = T.Chart; mark(T, 400, 900); C.zoom(200, 1200); const r0 = C.range();'
-                        'const drag = (a, b, o) => { ev(T, "mousedown", a, o); ev(T, "mousemove", b); ev(T, "mouseup", b); ev(T, "mouseleave", 0); };'
-                        'drag(X(T, 900), X(T, 1000)); out.edge = [C.measure(), C.range(), r0];'
-                        'drag(X(T, 400), X(T, 1100)); out.cross = C.measure();'
-                        'drag(X(T, 700), X(T, 700) - 40); out.pan = [C.measure(), C.range()[0] > r0[0] + 1]; C.zoom(200, 1200);'
-                        'drag(X(T, 1000), X(T, 600), { shiftKey: true }); out.shift = [C.measure(), C.range()];')
+                        'drag(T, X(T, 900), X(T, 1000)); out.edge = [C.measure(), C.range(), r0];'
+                        'drag(T, X(T, 400), X(T, 1100)); out.cross = C.measure();'
+                        'drag(T, X(T, 700), X(T, 700) - 40); out.pan = [C.measure(), C.range()[0] > r0[0] + 1];')
         self.assertEqual(o['edge'][1], o['edge'][2])
-        for got, want in ((o['edge'][0], (400, 1000)), (o['cross'], (1000, 1100)), (o['pan'][0], (1000, 1100)), (o['shift'][0], (1000, 1100))):
+        for got, want in ((o['edge'][0], (400, 1000)), (o['cross'], (1000, 1100)), (o['pan'][0], (1000, 1100))):
             self.assertAlmostEqual(got['a'], want[0], places=6)
             self.assertAlmostEqual(got['b'], want[1], places=6)
         self.assertTrue(o['pan'][1])
-        self.assertAlmostEqual(o['shift'][1][0], 600, places=6)
-        self.assertAlmostEqual(o['shift'][1][1], 1000, places=6)
 
     def test_same_as_get_view(self):
         """チャンネルごと・周ごとの最小・最大・平均が、AI の get_view の範囲の数（ecoanalysis/ai.py）と同じ"""
@@ -209,7 +225,7 @@ class KeysTest(unittest.TestCase):
         """グラフのキーが、キーの一覧（?）と見出しのボタンの説明の両方に載っている"""
         html = (HERE.parent / 'web' / 'index.html').read_text(encoding='utf-8')
         keys, nav = html.split('id="keysdlg"')[1].split('</dialog>')[0], html.split('id="gnav"')[1].split('</span>')[0]
-        for k in '[]+-0M':
+        for k in '[]+-0':
             self.assertIn(f'<kbd>{k}</kbd>', keys)
             self.assertIn(f'キー {k} ', nav)
 
